@@ -241,21 +241,32 @@
     list.forEach((c,i)=>{ if(i) L.push('');
       L.push(`*${c.name}*${c.rubro?` — ${c.rubro}`:''}`);
       const sv = pfServ(c); if(sv.length) L.push(`✅ ${sv.join(' · ')}`);
-      if(c.destacado) L.push(`⭐ ${c.destacado}`);
       pfLinks(c).forEach(([ic,u])=>L.push(`${ic} ${fixUrl(u)}`)); });
     return L.join('\n');
   }
+  // Links públicos encontrados (web e Instagram oficiales). Se usan para completar los que están vacíos.
+  const LINKS_CONOCIDOS = {
+    mipileta:   { web:'mipileta.com.ar' },
+    hidronorte: { web:'hidronorte.com.ar' },
+    coarmi:     { web:'coarmi.com.ar' },
+    froz:       { instagram:'instagram.com/froz.heladeriabar' },
+  };
+  const pfKey = x => (x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+  function pfCompletar(){ let n = 0;
+    PF().forEach(c=>{ const k = LINKS_CONOCIDOS[pfKey(c.name)]; if(!k) return; const patch = {};
+      if(k.web && !c.web) patch.web = k.web; if(k.instagram && !c.instagram) patch.instagram = k.instagram;
+      if(Object.keys(patch).length){ Store.upsert('growth','portfolio',{ id:c.id, ...patch }); n++; } });
+    return n; }
   function viewPortfolio(){
     const all = PF(), list = all.filter(c=>c.visible!==false && App.matchUnit(c.units||[]));
     const ocultos = all.filter(c=>c.visible===false).length;
     const puedeOps = window.Ops && App.me()?.role!=='ventas';
     return { html:`<div class="toolbar"><div class="small muted grow">Los clientes con los que trabajamos, con sus links y lo que hacemos para cada uno. Filtrá por servicio arriba (por ejemplo, solo <b>Web</b>) y copiá para mandar por WhatsApp.</div>
-        ${puedeOps?'<button class="btn g" onclick="Growth.pfSync()">⟳ Traer de Operaciones</button>':''}<button class="btn g" onclick="Growth.pfEdit()">＋ Cliente</button>
+        ${puedeOps?'<button class="btn g" onclick="Growth.pfSync()">⟳ Traer de Operaciones</button>':`<button class="btn g" onclick="Growth.pfLinks()">🔗 Completar links</button>`}<button class="btn g" onclick="Growth.pfEdit()">＋ Cliente</button>
         <button class="btn p" ${list.length?'':'disabled'} onclick="Growth.pfCopyAll()">📋 Copiar ${list.length===all.length?'todos':`estos ${list.length}`}</button></div>
       ${list.length ? `<div class="grid g2">${list.map(c=>{ const lk = pfLinks(c); return `<div class="card"><div class="card-h"><h3>${esc(c.name)}</h3>${c.rubro?`<span class="sub">${esc(c.rubro)}</span>`:''}<span class="grow"></span>
           <button class="btn xs g" title="Copiar para WhatsApp" onclick="Growth.pfCopy('${c.id}')">📋 Copiar</button><button class="icon-btn" title="Editar" onclick="Growth.pfEdit('${c.id}')">✎</button></div>
           <div class="row wrap" style="gap:6px;margin-bottom:10px">${App.unitTags(c.units||[])}${String(c.extra||'').split(',').map(x=>x.trim()).filter(Boolean).map(x=>`<span class="tag">${esc(x)}</span>`).join(' ')}</div>
-          ${c.destacado?`<div class="small" style="margin-bottom:8px">⭐ ${esc(c.destacado)}</div>`:''}
           ${lk.length?`<div class="list">${lk.map(([ic,u])=>`<div class="li" style="padding:6px 0"><span style="min-width:24px">${esc(ic)}</span><a class="grow small ellip" href="${esc(UI.safeUrl(fixUrl(u)))}" target="_blank">${esc(fixUrl(u).replace(/^https?:\/\/(www\.)?/,''))}</a><button class="icon-btn" title="Copiar link" onclick="UI.copy(${esc(JSON.stringify(fixUrl(u)))})">📋</button></div>`).join('')}</div>`
             :'<div class="small faint">Sin links todavía. Tocá ✎ para cargar la web, el Instagram u otros.</div>'}</div>`; }).join('')}</div>`
         : `<div class="empty">${all.length?'No hay clientes con ese servicio.':`Todavía no hay clientes cargados.${puedeOps?' Tocá “⟳ Traer de Operaciones” para sumar los activos.':''}`}</div>`}
@@ -359,6 +370,7 @@
 
   // ── Acciones ────────────────────────────────────────────────────────────────
   const Growth = {
+    pfLinks(){ const m = pfCompletar(); UI.toast(m ? `Links completados en ${m} cliente${m!==1?'s':''}` : 'No había links para completar','🔗'); App.render(); },
     pfCopy(id){ const c = Store.get('growth','portfolio',id); if(c){ UI.copy(pfTexto([c])); UI.toast('Copiado: pegalo en WhatsApp','📋'); } },
     pfCopyAll(){ const list = PF().filter(c=>c.visible!==false && App.matchUnit(c.units||[])); UI.copy(pfTexto(list, 'Algunos clientes con los que trabajamos 👇')); UI.toast(`${list.length} clientes copiados: pegalo en WhatsApp`,'📋'); },
     pfEdit(id){
@@ -369,7 +381,6 @@
         { k:'extra', label:'Otros servicios (separados por coma)', placeholder:'Ej: Tienda online, Fotografía de producto' },
         { k:'web', label:'Página web', half:true, placeholder:'mipileta.com.ar' }, { k:'instagram', label:'Instagram', half:true, placeholder:'instagram.com/mipileta o @mipileta' },
         { k:'otros', label:'Otros links (uno por línea, con nombre si querés)', type:'textarea', rows:3, placeholder:'Landing navidad: https://…\nCaso de éxito: https://…' },
-        { k:'destacado', label:'Resultado o dato a destacar (opcional)', placeholder:'Ej: +40% de consultas en 3 meses' },
         { k:'oculto', label:'', type:'check', text:'Ocultar (no se muestra ni se copia)' },
       ], danger: id ? { label:'Eliminar', confirm:`¿Sacar a ${c.name} de Clientes actuales?`, fn:()=>{ Store.remove('growth','portfolio',id); App.render(); } } : null,
       onSubmit:v=>{ const vis = !v.oculto; delete v.oculto; Store.upsert('growth','portfolio',{ ...(id?{ id }:{}), ...v, visible:vis }); App.render(); } });
@@ -382,7 +393,8 @@
       Ops.activeClients().filter(c=>!Ops.isOneShot(c)).forEach(c=>{
         if(ya.some(p=>p.opsClientId===c.id || norm(p.name)===norm(c.name))) return;
         Store.upsert('growth','portfolio',{ name:c.name, units:c.units||[], opsClientId:c.id, visible:true }); n++; });
-      UI.toast(n ? `${n} cliente${n!==1?'s':''} sumado${n!==1?'s':''}: cargales la web y el Instagram con ✎` : 'Ya estaban todos','⭐'); App.render();
+      const m = pfCompletar();
+      UI.toast(n||m ? `${n?`${n} cliente${n!==1?'s':''} sumado${n!==1?'s':''}`:'Clientes al día'}${m?` · links completados en ${m}`:''}. Revisá los que faltan con ✎` : 'Ya estaban todos','⭐'); App.render();
     },
     // Posponer o sacar un seguimiento (para no saturar, darle más tiempo, recontactar en un mes…)
     snooze(id){
