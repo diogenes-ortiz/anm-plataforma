@@ -206,6 +206,11 @@ test('Finanzas: comisión de un cliente y recordatorio de pago', async ({ page }
   await expect(page.locator('text=Comisión $15.000 fijo → Juan').first()).toBeVisible();
   await page.click('text=Sin recordar · Recordar');
   await expect(page.locator('button:has-text("Recordado")')).toBeVisible();
+  // Factura enviada
+  await page.click('text=🧾 Sin factura >> nth=0');
+  await page.fill('#f_fecha', '2026-11-03');
+  await page.click('#mform button[type=submit]');
+  await expect(page.locator('button:has-text("Factura enviada 3 nov")').first()).toBeVisible();
   // Pago a los socios con fecha
   await page.click('button[onclick*="Fin.pagoSocio"] >> nth=0');
   await page.fill('#f_fecha', '2026-11-14');
