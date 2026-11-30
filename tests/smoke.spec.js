@@ -368,8 +368,9 @@ test('Ventas: clientes actuales con links y servicios, para copiar a WhatsApp', 
   // Hidronorte trae su web sola (links conocidos)
   await page.evaluate(() => Store.upsert('ops','clients',{ name:'Hidronorte', active:true, units:['web'], health:'ok' }));
   await page.click('text=⟳ Traer de Operaciones');
-  expect(await page.evaluate(() => Store.all('growth','portfolio').find(c => c.name==='Hidronorte')?.web)).toBe('hidronorte.com.ar');
+  expect(await page.evaluate(() => Store.all('growth','portfolio').find(c => c.name==='Hidronorte')?.web)).toBe('https://hidronorte.com.ar/');
   await page.locator('.card:has-text("Mipileta") button[title="Editar"]').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'f_name');
   await page.fill('#f_rubro', 'Piletas');
   await page.fill('#f_web', 'mipileta.com.ar');
   await page.fill('#f_instagram', '@mipileta');

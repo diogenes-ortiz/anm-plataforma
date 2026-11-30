@@ -239,15 +239,20 @@
   }
   // Links públicos encontrados (web e Instagram oficiales). Se usan para completar los que están vacíos.
   const LINKS_CONOCIDOS = {
-    mipileta:   { web:'mipileta.com.ar' },
-    hidronorte: { web:'hidronorte.com.ar' },
-    coarmi:     { web:'coarmi.com.ar' },
-    froz:       { instagram:'instagram.com/froz.heladeriabar' },
+    mipileta:        { web:'mipileta.com.ar' },
+    hidronorte:      { web:'https://hidronorte.com.ar/' },
+    coarmi:          { web:'https://www.coarmi.com.ar/', instagram:'https://www.instagram.com/coarmi___/' },
+    froz:            { web:'https://frozice.com/', instagram:'https://www.instagram.com/frozicearg/' },
+    matchpointpadel: { web:'https://matchpointpadel.com.ar/' },
+    matchpoint:      { web:'https://matchpointpadel.com.ar/' },
   };
+  // Links que se corrigieron: si el cliente tiene el viejo, se reemplaza por el correcto
+  const LINKS_VIEJOS = ['instagram.com/froz.heladeriabar', 'hidronorte.com.ar', 'coarmi.com.ar'];
   const pfKey = x => (x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
   function pfCompletar(){ let n = 0;
     PF().forEach(c=>{ const k = LINKS_CONOCIDOS[pfKey(c.name)]; if(!k) return; const patch = {};
-      if(k.web && !c.web) patch.web = k.web; if(k.instagram && !c.instagram) patch.instagram = k.instagram;
+      const viejo = v => !v || LINKS_VIEJOS.includes(v);
+      if(k.web && viejo(c.web) && c.web!==k.web) patch.web = k.web; if(k.instagram && viejo(c.instagram) && c.instagram!==k.instagram) patch.instagram = k.instagram;
       if(Object.keys(patch).length){ Store.upsert('growth','portfolio',{ id:c.id, ...patch }); n++; } });
     return n; }
   function viewPortfolio(){
