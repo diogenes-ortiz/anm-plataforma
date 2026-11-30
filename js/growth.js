@@ -122,17 +122,17 @@
 
   // ── Vistas ──────────────────────────────────────────────────────────────────
   // 'Hoy toca contactar' (viewToday) quedó fuera por ahora: Ventas abre en el Pipeline
-  const TABS = [['pipeline','Pipeline'],['contactos','Base de contactos'],['ex','Ex clientes'],['mensajes','Mensajes'],['metricas','Métricas']];
+  const TABS = [['pipeline','Pipeline'],['clientes','⭐ Clientes actuales'],['contactos','Base de contactos'],['ex','Ex clientes'],['mensajes','Mensajes'],['metricas','Métricas']];
   let q = '', stageF = '', ganasF = 0;
   const qRender = UI.debounce(()=>{ const pos = document.activeElement?.selectionStart; App.render(); const i = UI.$('.search input'); if(i){ i.focus(); try{ i.setSelectionRange(pos,pos); }catch(e){} } });
 
   App.route('crecimiento', ([tab='pipeline', id])=>{
     if(tab==='lead') return leadDetail(id);
     const tabs = `<div class="tabs">${TABS.map(([k,l])=>`<a href="#/crecimiento/${k}" class="${tab===k?'active':''}">${l}</a>`).join('')}</div>`;
-    const views = { pipeline:viewPipeline, contactos:viewContacts, ex:viewEx, mensajes:viewTemplates, metricas:viewMetrics };
+    const views = { pipeline:viewPipeline, clientes:viewPortfolio, contactos:viewContacts, ex:viewEx, mensajes:viewTemplates, metricas:viewMetrics };
     const v = (views[tab]||viewPipeline)();
     const sheetBar = `<div class="row wrap" style="gap:8px;margin:-6px 0 14px"><span class="small muted grow">${Store.setting('salesSheetAt','') ? `Datos del Sheet comercial · actualizado ${UI.ago(Store.setting('salesSheetAt'))}` : 'Los prospectos salen del Google Sheet comercial.'} <a href="${esc(sheetUrl())}" target="_blank">Abrir Sheet ↗</a></span>${App.isAdmin()?'<button class="btn sm p" onclick="Growth.syncSheet()">⟳ Traer del Sheet</button>':''}</div>`;
-    return { title:'Ventas', crumb:'Prospectos y seguimiento comercial', html: tabs + sheetBar + `<div class="toolbar">${App.unitBar()}</div>` + v.html, after:v.after };
+    return { title:'Ventas', crumb:'Prospectos y seguimiento comercial', html: tabs + (tab==='clientes' ? '' : sheetBar) + `<div class="toolbar">${App.unitBar()}</div>` + v.html, after:v.after };
   });
 
   function leadRow(l, action=true){
@@ -228,6 +228,38 @@
         ${lost.length?`<div class="list">${lost.map(l=>`<div class="li click" onclick="App.go('#/crecimiento/lead/${l.id}')"><div class="grow"><div class="b small">${esc(l.company)}</div><div class="xs faint">${esc(l.lostReason||'Sin motivo registrado')}</div></div><span class="xs faint">${UI.ago(l.stageAt)}</span></div>`).join('')}</div>`:'<div class="empty small">Nada por acá</div>'}</div>
       </div><div class="card"><div class="card-h"><h3>¿Por qué se van o no avanzan?</h3></div>
         ${Object.keys(reasons).length?Object.entries(reasons).sort((a,b)=>b[1]-a[1]).map(([r,n])=>`<div style="margin-bottom:12px"><div class="row small"><span class="grow">${esc(r)}</span><b>${n}</b></div><div class="bar"><div style="width:${n/Math.max(...Object.values(reasons))*100}%;background:var(--red)"></div></div></div>`).join(''):'<div class="small faint">Registrá los motivos para detectar patrones.</div>'}</div></div>` };
+  }
+
+  // ── ⭐ Clientes actuales: portfolio para mandar por WhatsApp (links + servicios) ──
+  // Vive en Ventas (growth/portfolio) para que también lo vea el rol Solo Ventas.
+  const PF = () => Store.all('growth','portfolio').sort((a,b)=>(a.orden??999)-(b.orden??999) || a.name.localeCompare(b.name));
+  const pfLinks = c => [['🌐', c.web], ['📸', c.instagram], ...String(c.otros||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{ const i = l.search(/https?:\/\//); return i>0 ? ['🔗 '+l.slice(0,i).replace(/[:\-–\s]+$/,''), l.slice(i).trim()] : ['🔗', l]; })].filter(x=>x[1]);
+  const pfServ = c => [...(c.units||[]).map(u=>App.unit(u).label), ...String(c.extra||'').split(',').map(x=>x.trim()).filter(Boolean)];
+  const fixUrl = u => !u ? '' : /^https?:\/\//i.test(u) ? u : 'https://'+u.replace(/^@/,'instagram.com/');
+  function pfTexto(list, intro){
+    const L = intro ? [intro, ''] : [];
+    list.forEach((c,i)=>{ if(i) L.push('');
+      L.push(`*${c.name}*${c.rubro?` — ${c.rubro}`:''}`);
+      const sv = pfServ(c); if(sv.length) L.push(`✅ ${sv.join(' · ')}`);
+      if(c.destacado) L.push(`⭐ ${c.destacado}`);
+      pfLinks(c).forEach(([ic,u])=>L.push(`${ic} ${fixUrl(u)}`)); });
+    return L.join('\n');
+  }
+  function viewPortfolio(){
+    const all = PF(), list = all.filter(c=>c.visible!==false && App.matchUnit(c.units||[]));
+    const ocultos = all.filter(c=>c.visible===false).length;
+    const puedeOps = window.Ops && App.me()?.role!=='ventas';
+    return { html:`<div class="toolbar"><div class="small muted grow">Los clientes con los que trabajamos, con sus links y lo que hacemos para cada uno. Filtrá por servicio arriba (por ejemplo, solo <b>Web</b>) y copiá para mandar por WhatsApp.</div>
+        ${puedeOps?'<button class="btn g" onclick="Growth.pfSync()">⟳ Traer de Operaciones</button>':''}<button class="btn g" onclick="Growth.pfEdit()">＋ Cliente</button>
+        <button class="btn p" ${list.length?'':'disabled'} onclick="Growth.pfCopyAll()">📋 Copiar ${list.length===all.length?'todos':`estos ${list.length}`}</button></div>
+      ${list.length ? `<div class="grid g2">${list.map(c=>{ const lk = pfLinks(c); return `<div class="card"><div class="card-h"><h3>${esc(c.name)}</h3>${c.rubro?`<span class="sub">${esc(c.rubro)}</span>`:''}<span class="grow"></span>
+          <button class="btn xs g" title="Copiar para WhatsApp" onclick="Growth.pfCopy('${c.id}')">📋 Copiar</button><button class="icon-btn" title="Editar" onclick="Growth.pfEdit('${c.id}')">✎</button></div>
+          <div class="row wrap" style="gap:6px;margin-bottom:10px">${App.unitTags(c.units||[])}${String(c.extra||'').split(',').map(x=>x.trim()).filter(Boolean).map(x=>`<span class="tag">${esc(x)}</span>`).join(' ')}</div>
+          ${c.destacado?`<div class="small" style="margin-bottom:8px">⭐ ${esc(c.destacado)}</div>`:''}
+          ${lk.length?`<div class="list">${lk.map(([ic,u])=>`<div class="li" style="padding:6px 0"><span style="min-width:24px">${esc(ic)}</span><a class="grow small ellip" href="${esc(UI.safeUrl(fixUrl(u)))}" target="_blank">${esc(fixUrl(u).replace(/^https?:\/\/(www\.)?/,''))}</a><button class="icon-btn" title="Copiar link" onclick="UI.copy(${esc(JSON.stringify(fixUrl(u)))})">📋</button></div>`).join('')}</div>`
+            :'<div class="small faint">Sin links todavía. Tocá ✎ para cargar la web, el Instagram u otros.</div>'}</div>`; }).join('')}</div>`
+        : `<div class="empty">${all.length?'No hay clientes con ese servicio.':`Todavía no hay clientes cargados.${puedeOps?' Tocá “⟳ Traer de Operaciones” para sumar los activos.':''}`}</div>`}
+      ${ocultos?`<p class="xs faint" style="margin-top:12px">${ocultos} cliente${ocultos!==1?'s':''} oculto${ocultos!==1?'s':''} (no se copian). Editalos para volver a mostrarlos.</p>`:''}` };
   }
 
   function viewTemplates(){
@@ -327,6 +359,31 @@
 
   // ── Acciones ────────────────────────────────────────────────────────────────
   const Growth = {
+    pfCopy(id){ const c = Store.get('growth','portfolio',id); if(c){ UI.copy(pfTexto([c])); UI.toast('Copiado: pegalo en WhatsApp','📋'); } },
+    pfCopyAll(){ const list = PF().filter(c=>c.visible!==false && App.matchUnit(c.units||[])); UI.copy(pfTexto(list, 'Algunos clientes con los que trabajamos 👇')); UI.toast(`${list.length} clientes copiados: pegalo en WhatsApp`,'📋'); },
+    pfEdit(id){
+      const c = id ? Store.get('growth','portfolio',id) : { units:[], visible:true };
+      UI.form({ title: id ? `✎ ${c.name}` : '＋ Cliente actual', values:{ ...c, oculto: c.visible===false }, fields:[
+        { k:'name', label:'Nombre', req:true, half:true }, { k:'rubro', label:'Rubro', half:true, placeholder:'Ej: piletas, gastronomía' },
+        { k:'units', label:'Qué le hacemos', type:'multi', options:App.unitOpts() },
+        { k:'extra', label:'Otros servicios (separados por coma)', placeholder:'Ej: Tienda online, Fotografía de producto' },
+        { k:'web', label:'Página web', half:true, placeholder:'mipileta.com.ar' }, { k:'instagram', label:'Instagram', half:true, placeholder:'instagram.com/mipileta o @mipileta' },
+        { k:'otros', label:'Otros links (uno por línea, con nombre si querés)', type:'textarea', rows:3, placeholder:'Landing navidad: https://…\nCaso de éxito: https://…' },
+        { k:'destacado', label:'Resultado o dato a destacar (opcional)', placeholder:'Ej: +40% de consultas en 3 meses' },
+        { k:'oculto', label:'', type:'check', text:'Ocultar (no se muestra ni se copia)' },
+      ], danger: id ? { label:'Eliminar', confirm:`¿Sacar a ${c.name} de Clientes actuales?`, fn:()=>{ Store.remove('growth','portfolio',id); App.render(); } } : null,
+      onSubmit:v=>{ const vis = !v.oculto; delete v.oculto; Store.upsert('growth','portfolio',{ ...(id?{ id }:{}), ...v, visible:vis }); App.render(); } });
+    },
+    // Suma los clientes activos de Operaciones que todavía no están (con sus servicios); no pisa lo cargado
+    pfSync(){
+      if(!window.Ops) return;
+      const norm = x => (x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+      const ya = PF(); let n = 0;
+      Ops.activeClients().filter(c=>!Ops.isOneShot(c)).forEach(c=>{
+        if(ya.some(p=>p.opsClientId===c.id || norm(p.name)===norm(c.name))) return;
+        Store.upsert('growth','portfolio',{ name:c.name, units:c.units||[], opsClientId:c.id, visible:true }); n++; });
+      UI.toast(n ? `${n} cliente${n!==1?'s':''} sumado${n!==1?'s':''}: cargales la web y el Instagram con ✎` : 'Ya estaban todos','⭐'); App.render();
+    },
     // Posponer o sacar un seguimiento (para no saturar, darle más tiempo, recontactar en un mes…)
     snooze(id){
       const l = Store.get('growth','leads',id); if(!l) return;

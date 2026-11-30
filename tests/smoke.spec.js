@@ -351,3 +351,32 @@ test('Finanzas: proyecciones con costos y meta de ganancia editable', async ({ p
   await expect(page.locator('#page')).toContainText('100%');
   expect(errores).toEqual([]);
 });
+
+test('Ventas: clientes actuales con links y servicios, para copiar a WhatsApp', async ({ page }) => {
+  const errores = []; page.on('pageerror', e => errores.push(e.message));
+  await mockSupabase(page);
+  await entrar(page);
+  await page.evaluate(() => { Store.upsert('ops','clients',{ name:'Mipileta', active:true, units:['social','web'], health:'ok' });
+    Store.upsert('ops','clients',{ name:'Froz', active:true, units:['pauta'], health:'ok' }); });
+  await page.goto('/#/crecimiento/clientes');
+  await page.click('text=⟳ Traer de Operaciones');
+  await page.locator('.card:has-text("Mipileta") button[title="Editar"]').click();
+  await page.fill('#f_rubro', 'Piletas');
+  await page.fill('#f_web', 'mipileta.com.ar');
+  await page.fill('#f_instagram', '@mipileta');
+  await page.click('#mform button[type=submit]');
+  await page.evaluate(() => { window.__copiado = ''; UI.copy = t => { window.__copiado = t; }; });
+  await page.locator('.card:has-text("Mipileta") button[title="Copiar para WhatsApp"]').click();
+  const t = await page.evaluate(() => window.__copiado);
+  expect(t).toContain('*Mipileta* — Piletas');
+  expect(t).toContain('Social Media · Web');
+  expect(t).toContain('🌐 https://mipileta.com.ar');
+  expect(t).toContain('📸 https://instagram.com/mipileta');
+  // Filtrar solo Web y copiar todos: Froz no entra
+  await page.evaluate(() => { App.unitFilter = 'web'; App.render(); });
+  await page.click('text=📋 Copiar');
+  const t2 = await page.evaluate(() => window.__copiado);
+  expect(t2).toContain('Mipileta');
+  expect(t2).not.toContain('Froz');
+  expect(errores).toEqual([]);
+});
