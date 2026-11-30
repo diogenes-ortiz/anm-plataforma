@@ -118,10 +118,10 @@
   function cliRow(x, ym){
     const o = ovGet(ym,'cli',x.id), base = retainerAt(x, ym)+extrasOf(x.id, ym), monto = o.monto ?? base, cob = isCobrado(x.id, ym);
     const pendiente = cob ? 0 : o.pendiente!=null ? Math.min(+o.pendiente||0, monto) : monto;
-    return { id:x.id, nombre:x.nombre, tipo:x.tipo, moneda:x.moneda, estuvo:!paused(x.id, ym), monto, base, total:monto, cobrado: cob ? 'si' : o.pendiente!=null ? 'parcial' : 'no', pendiente, com:comOf(x, ym), rec:o.rec||null };
+    return { id:x.id, nombre:x.nombre, tipo:x.tipo, moneda:x.moneda, estuvo:!paused(x.id, ym), monto, base, total:monto, cobrado: cob ? 'si' : o.pendiente!=null ? 'parcial' : 'no', pendiente, com:comOf(x, ym), rec:o.rec||null, fac:o.fac||null };
   }
   const proRows = ym => projectsOf(ym).filter(p=>!ovGet(ym,'pro',p.id).off).map(p=>{ const m = +p.monto||0, cob = p.estado==='cobrado', par = !cob && p.pendienteParcial!=null;
-    return { id:p.id, nombre:p.nombre, cliente:p.cliente, monto:m, costo:+p.empCosto||0, cobrado: cob ? 'si' : par ? 'parcial' : 'no', pendiente: cob ? 0 : par ? Math.min(+p.pendienteParcial||0, m) : m, com:comOf(p), rec:ovGet(ym,'pro',p.id).rec||null }; });
+    return { id:p.id, nombre:p.nombre, cliente:p.cliente, monto:m, costo:+p.empCosto||0, cobrado: cob ? 'si' : par ? 'parcial' : 'no', pendiente: cob ? 0 : par ? Math.min(+p.pendienteParcial||0, m) : m, com:comOf(p), rec:ovGet(ym,'pro',p.id).rec||null, fac:ovGet(ym,'pro',p.id).fac||null }; });
   const eqCands = ym => S.empleados.filter(e=>!isSocio(e) && ((!(e.estado==='inactivo' && !e.finLaboral) && enRango(e.inicioLaboral, e.finLaboral, ym)) || ovGet(ym,'eq',e.id).in));
   // Freelance por cuenta: cobra un $ fijo o un % del fee de cada cliente que trabaja (solo si ese cliente está ese mes)
   // (rige desde el mes en que se configuró, así los meses anteriores no cambian)
@@ -352,8 +352,8 @@
   // Reparto: primero se separa el % de la agencia y lo que queda se divide entre los socios.
   const reparto = () => { const r = S.reparto || {}; return { agencia: r.agencia ?? 20, socios: (r.socios && r.socios.length) ? r.socios : [{ nombre:'Dio', pct:50 }, { nombre:'Santi', pct:50 }] }; };
   function cuentaDe(M){
-    const ing = [...M.cli.map(x=>({ kind:'c', id:x.id, nombre:x.nombre, det:TIPO[x.tipo]||'Mensual', monto:+x.total||0, entro:(+x.total||0)-(+x.pendiente||0), cob:x.cobrado, com:x.com, rec:x.rec })),
-      ...M.pro.map(p=>({ kind:'p', id:p.id, nombre:p.cliente||p.nombre, det:'Puntual · '+(p.nombre||''), monto:+p.monto||0, entro:(+p.monto||0)-(+p.pendiente||0), cob:p.cobrado, com:p.com, rec:p.rec }))];
+    const ing = [...M.cli.map(x=>({ kind:'c', id:x.id, nombre:x.nombre, det:TIPO[x.tipo]||'Mensual', monto:+x.total||0, entro:(+x.total||0)-(+x.pendiente||0), cob:x.cobrado, com:x.com, rec:x.rec, fac:x.fac })),
+      ...M.pro.map(p=>({ kind:'p', id:p.id, nombre:p.cliente||p.nombre, det:'Puntual · '+(p.nombre||''), monto:+p.monto||0, entro:(+p.monto||0)-(+p.pendiente||0), cob:p.cobrado, com:p.com, rec:p.rec, fac:p.fac }))];
     const R = reparto(), sum = (a,k) => a.reduce((s,x)=>s+x[k],0);
     const tot = { debe:sum(ing,'monto'), entro:sum(ing,'entro') }, gas = M.gas;
     const calc = base => { const queda = base - gas, ag = Math.max(0, queda) * R.agencia/100, soc = Math.max(0, queda) - ag;
@@ -370,7 +370,10 @@
     const tag = x => `<button class="tag ${x.cob==='si'?'t-green':x.cob==='parcial'?'t-yellow':'t-red'}" style="border:0;cursor:pointer" title="Tocá para cambiar" onclick="Fin.cobro('${x.kind}','${x.id}')">${x.cob==='si'?'✓ Pagó':x.cob==='parcial'?'Pagó una parte':'✗ No pagó'}</button>`
       + (x.cob==='si' ? '' : `<div style="margin-top:4px">${x.rec
           ? `<button class="tag t-blue" style="border:0;cursor:pointer" title="Recordatorio enviado el ${UI.fdate(x.rec.slice(0,10),{abs:true})}. Tocá para desmarcar." onclick="Fin.recordar('${x.kind}','${x.id}')">🔔 Recordado ${UI.fdate(x.rec.slice(0,10),{abs:true})}</button>`
-          : `<button class="tag" style="border:1px dashed var(--border);cursor:pointer;background:none" title="Copia un mensaje de recordatorio de pago y lo marca como enviado" onclick="Fin.recordar('${x.kind}','${x.id}')">🔕 Sin recordar · Recordar</button>`}</div>`);
+          : `<button class="tag" style="border:1px dashed var(--border);cursor:pointer;background:none" title="Copia un mensaje de recordatorio de pago y lo marca como enviado" onclick="Fin.recordar('${x.kind}','${x.id}')">🔕 Sin recordar · Recordar</button>`}</div>`)
+      + `<div style="margin-top:4px">${x.fac
+          ? `<button class="tag t-green" style="border:0;cursor:pointer" title="Factura enviada el ${UI.fdate(x.fac,{abs:true})}. Tocá para desmarcar." onclick="Fin.factura('${x.kind}','${x.id}')">🧾 Factura enviada ${UI.fdate(x.fac,{abs:true})}</button>`
+          : `<button class="tag" style="border:1px dashed var(--border);cursor:pointer;background:none" title="Marcar que ya se le mandó la factura" onclick="Fin.factura('${x.kind}','${x.id}')">🧾 Sin factura</button>`}</div>`;
     return `<div class="card" style="margin-bottom:20px"><div class="card-h"><h3>🧮 La cuenta del mes</h3><span class="sub">${ymLabel(M.ym)}</span><span class="grow"></span>
         <button class="btn g sm" onclick="Fin.addFijo2()">＋ Ingreso fijo</button><button class="btn g sm" onclick="Fin.addPuntual()">＋ Proyecto / puntual</button><button class="btn ok sm" onclick="Fin.wpp()">💬 Exportar a WhatsApp</button><button class="btn g sm" onclick="Fin.editReparto()">⚙ Reparto</button></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Concepto</th><th>¿Pagó?</th><th style="text-align:right">Si cobramos todo</th><th style="text-align:right">Con lo cobrado</th></tr></thead><tbody>
@@ -423,6 +426,7 @@
       if(debeCli.length) L.push(`⏳ Falta cobrar ${fmt(debeCli.reduce((s,x)=>s+x.monto-x.entro,0))}: ${debeCli.map(x=>x.nombre+(x.rec?' (🔔 ya recordado)':'')).join(', ')}`);
       if(debeEq.length) L.push(`⏳ Falta pagar ${fmt(debeEq.reduce((s,g)=>s+g.monto,0))}: ${debeEq.map(g=>g.concepto).join(', ')}`);
     } else L.push('', '🎉 Todo cobrado y todo pagado.');
+    const sinFac = ing.filter(x=>!x.fac); if(sinFac.length) L.push('', `🧾 Falta mandar factura: ${sinFac.map(x=>x.nombre).join(', ')}`);
     const notas = M.cierre?.answers?.notas; if(notas) L.push('', `📝 ${notas}`);
     return L.join('\n');
   }
@@ -678,6 +682,14 @@
         onSubmit:v=>{ setTimeout(()=>Fin[{ ex:'addEx', fj:'addFijo', eq:'addEq' }[v.t]](ym), 60); } }); },
     // Marca si un cliente/proyecto pagó (en el mes que se está viendo)
     // Recordatorio de pago: copia un mensaje listo para WhatsApp/mail y lo marca como enviado (por mes)
+    // Factura enviada o no (por mes), con la fecha
+    factura(kind, id){
+      const ym = cursor, g = kind==='c' ? 'cli' : 'pro', cur = ovGet(ym, g, id).fac;
+      if(cur){ if(confirm('¿Desmarcar la factura de este mes?')){ ovSet(ym, g, id, { fac:null }); touch(ym); render(); } return; }
+      UI.form({ title:`🧾 Factura · ${ymLabel(ym)}`, submit:'Marcar como enviada', values:{ fecha:UI.today() }, fields:[
+        { k:'fecha', label:'¿Cuándo se mandó?', type:'date', req:true },
+      ], onSubmit:v=>{ ovSet(ym, g, id, { fac:v.fecha }); touch(ym); render(); UI.toast('Factura marcada como enviada','🧾'); } });
+    },
     recordar(kind, id){
       const ym = cursor, g = kind==='c' ? 'cli' : 'pro', cur = ovGet(ym, g, id).rec;
       if(cur){ if(confirm('¿Desmarcar el recordatorio de este mes?')){ ovSet(ym, g, id, { rec:null }); touch(ym); render(); } return; }
