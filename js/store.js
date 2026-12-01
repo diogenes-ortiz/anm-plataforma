@@ -9,6 +9,9 @@
   // Cada pedido va con el token de la sesión de Google (sin sesión, la base no devuelve nada)
   const H = extra => window.Auth ? Auth.headers(extra) : Promise.resolve({ 'Content-Type':'application/json', apikey:SB_KEY, Authorization:'Bearer '+SB_KEY, ...(extra||{}) });
   let DOCS = ['ops','growth','team'];
+  // Documentos opcionales: si la base todavía no los permite, no frenan la sincronización del resto
+  const OPTIONAL = ['socios'];
+  const docErr = {};
   const LS = id => (window.ANM_CONFIG.LS_PREFIX||'')+'anm_doc_'+id;
   const TOMBSTONE_DAYS = 60;
 
@@ -94,7 +97,10 @@
     const ids = [...dirty]; dirty.clear();
     setStatus('syncing');
     try{
-      for(const id of ids) await syncDoc(id, true);
+      for(const id of ids){
+        if(OPTIONAL.includes(id)){ try{ await syncDoc(id, true); delete docErr[id]; }catch(e){ docErr[id] = e.message; dirty.add(id); } continue; }
+        await syncDoc(id, true);
+      }
       setStatus('synced');
     }catch(e){ ids.forEach(i=>dirty.add(i)); setStatus('error'); }
   }
@@ -103,7 +109,10 @@
     if(dirty.size) return flush();
     try{
       let changed = false;
-      for(const id of DOCS){ if(await syncDoc(id, false)) changed = true; }
+      for(const id of DOCS){
+        if(OPTIONAL.includes(id)){ try{ if(await syncDoc(id, false)) changed = true; delete docErr[id]; }catch(e){ docErr[id] = e.message; } continue; }
+        if(await syncDoc(id, false)) changed = true;
+      }
       setStatus('synced');
       if(changed) emit();
     }catch(e){ setStatus('error'); }
@@ -177,6 +186,7 @@
     },
     // Qué documentos sincroniza este usuario (un invitado no tiene acceso a Crecimiento)
     setDocs(ids){ DOCS = ids.slice(); },
+    docError(id){ return docErr[id] || ''; },
     // Borra campos de todos los registros de una colección (ej: datos sensibles viejos)
     stripFields(doc, col, fields){
       let n = 0; (docs[doc]?.[col]||[]).forEach(r=>{ if(fields.some(f=>f in r)){ fields.forEach(f=>delete r[f]); r.updatedAt = now(); n++; } });

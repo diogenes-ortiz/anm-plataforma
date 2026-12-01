@@ -78,6 +78,7 @@
       // Rol Ventas: solo ve Ventas (más su perfil y el equipo)
       if(this.onlySales() && !['crecimiento','equipo'].includes(name)){ location.hash = '#/crecimiento'; return; }
       // Ajustes: solo socios (Diogenes y Santi)
+      if(name==='socios' && !this.isAdmin()){ location.hash = this.onlySales() ? '#/crecimiento' : '#/inicio'; return; }
       if(name==='ajustes' && !this.isAdmin()){ location.hash = this.onlySales() ? '#/crecimiento' : '#/inicio'; return; }
       current = name;
       try{ renderNav(name); }catch(e){ console.error(e); showCrash(e.message); }
@@ -108,7 +109,7 @@
       ${App.isAdmin() && ['owner','socio'].includes(Auth.access?.role)?`<a href="finanzas.html"><span class="ic">$</span>Finanzas</a>`:''}
       <div class="nav-s">Equipo</div>
       ${item('#/equipo','◑','Equipo e invitaciones','equipo')}
-      ${App.isAdmin()?item('#/ajustes','⚙','Ajustes','ajustes'):''}`;
+      ${App.isAdmin()?`<div class="nav-s">Socios</div>${item('#/socios','🔒','Socios internos','socios', (window.Socios?Socios.pendientes():0)?`<span class="cnt">${Socios.pendientes()}</span>`:'')}${item('#/ajustes','⚙','Ajustes','ajustes')}`:''}`;
     $('#me').onclick = ()=>App.meMenu();
     const pf = Game.perf(me.id);
     $('#me').innerHTML = `${UI.avatar(me)}<div class="grow"><div class="b ellip">${esc(me.name)}</div>
@@ -299,7 +300,7 @@
     if(!Auth.loggedIn()){ gateState = 'login'; App.render(); return; }
     if(!acc){ gateState = 'denied'; App.render(); return; }
     lastAcc = acc;
-    Store.setDocs(acc.role==='invitado' ? ['ops','team'] : acc.role==='ventas' ? ['growth','team'] : ['ops','growth','team']);
+    Store.setDocs(acc.role==='invitado' ? ['ops','team'] : acc.role==='ventas' ? ['growth','team'] : ['owner','socio'].includes(acc.role) ? ['ops','growth','team','socios'] : ['ops','growth','team']);
     Store.loadLocal();
     const ready = Store.init();
     const known = (acc.member_id && App.member(acc.member_id)) || App.members().some(x=>(x.email||'').toLowerCase()===Auth.email);

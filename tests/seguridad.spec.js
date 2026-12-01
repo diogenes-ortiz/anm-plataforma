@@ -117,3 +117,28 @@ test('Ajustes: solo los socios; el resto edita su perfil y sale desde su tarjeta
   await expect(page.locator('#modal')).toContainText('Cerrar sesión');
   await expect(page.locator('#modal')).not.toContainText('Ajustes');
 });
+
+test('Socios internos: solo los socios lo ven y el equipo no descarga sus tareas', async ({ page, browser }) => {
+  const errores = []; page.on('pageerror', e => errores.push(e.message));
+  const db = await mockSupabase(page, { access: [{ email:'socio@gmail.com', role:'owner' }, { email:'equipo@gmail.com', role:'equipo' }],
+    seed: { team: { members: [{ id:'m1', name:'Prueba Socio', email:'socio@gmail.com', role:'admin', owner:true, updatedAt:'2026-01-01' }, { id:'m2', name:'Luli', email:'equipo@gmail.com', role:'equipo', updatedAt:'2026-01-01' }] } } });
+  await entrar(page);
+  await page.goto('/#/socios');
+  await page.click('text=＋ Tarea');
+  await page.fill('#f_title', 'Revisar contrato del local');
+  await page.click('#mform button[type=submit]');
+  await expect(page.locator('text=Revisar contrato del local')).toBeVisible();
+  await expect.poll(() => JSON.stringify(db.DB.socios || {})).toContain('Revisar contrato del local');
+  // El equipo: sin menú, sin acceso y sin datos de socios
+  const ctx = await browser.newContext(); const p2 = await ctx.newPage();
+  await mockSupabase(p2, { access: [{ email:'socio@gmail.com', role:'owner' }, { email:'equipo@gmail.com', role:'equipo' }], seed: { team: db.DB.team, socios: db.DB.socios } });
+  await sesion(p2, 'equipo@gmail.com');
+  await p2.goto('/');
+  await p2.waitForSelector('.hero');
+  await expect(p2.locator('#nav a[href="#/socios"]')).toHaveCount(0);
+  await p2.evaluate(() => location.hash = '#/socios');
+  await p2.waitForFunction(() => location.hash === '#/inicio');
+  expect(await p2.evaluate(() => JSON.stringify(localStorage))).not.toContain('Revisar contrato');
+  await ctx.close();
+  expect(errores).toEqual([]);
+});

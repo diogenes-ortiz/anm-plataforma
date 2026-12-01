@@ -11,7 +11,7 @@
 create or replace function public.anm_puede(fila text) returns boolean
 language sql stable security definer set search_path = public as $$
   select case
-    when fila = 'main'   then public.anm_role() in ('owner','socio')
+    when fila in ('main','socios') then public.anm_role() in ('owner','socio')
     when fila = 'growth' then public.anm_role() in ('owner','socio','equipo','ventas')
     when fila = 'ops'    then public.anm_role() in ('owner','socio','equipo','invitado')
     when fila = 'team'   then public.anm_role() is not null
