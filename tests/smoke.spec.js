@@ -404,3 +404,22 @@ test('crear un cliente desde el botón Crear', async ({ page }) => {
   expect(await page.evaluate(() => Store.all('ops','clients').some(c => c.name === 'Cliente Prueba'))).toBe(true);
   expect(errores).toEqual([]);
 });
+
+test('Finanzas: ingreso fijo en dólares convertido con el dólar blue', async ({ page }) => {
+  const errores = []; page.on('pageerror', e => errores.push(e.message));
+  await page.route('**/dolarapi.com/**', r => r.fulfill({ status:200, contentType:'application/json', body: JSON.stringify({ casa:'blue', compra:1230, venta:1250 }) }));
+  await mockSupabase(page, { seed: { main: { clientes:[], empleados:[], gastos:[], proyectos:[] } } });
+  await entrar(page);
+  await page.waitForTimeout(800);
+  await page.goto('/finanzas.html');
+  await expect(page.getByRole('heading', { name: /La cuenta del mes/ })).toBeVisible();
+  await page.click('text=＋ Ingreso fijo');
+  await page.fill('#f_nombre', 'Cliente Afuera');
+  await page.selectOption('#f_moneda', 'USD');
+  await page.fill('#f_monto', '500');
+  await page.click('#mform button[type=submit]');
+  await expect(page.locator('tr:has-text("Cliente Afuera")').first()).toContainText('$625.000', { timeout: 6000 });
+  await expect(page.locator('tr:has-text("Cliente Afuera")').first()).toContainText('U$S 500');
+  await expect(page.locator('text=Dólar blue de').first()).toContainText('$1.250');
+  expect(errores).toEqual([]);
+});

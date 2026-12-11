@@ -114,11 +114,26 @@
     const out = { para:(v.comPara||'').trim(), ...(v.comTipo==='monto' ? { monto:n } : { pct:n }) };
     if(ym) out.desde = (prev && prev.desde && prev.desde<=ym) ? prev.desde : ym;
     return out; };
+  // ── 💵 Clientes en dólares: se pasan a pesos con el dólar blue (venta) de cada mes ──
+  // S.dolar = { 'YYYY-MM': cotización }. El mes en curso se actualiza solo; los meses pasados quedan fijos.
+  const dolares = () => S.dolar || (S.dolar = {});
+  const dolarAt = ym => { const d = dolares(); if(d[ym]) return +d[ym]; const ks = Object.keys(d).sort(); const prev = ks.filter(k=>k<=ym).pop() || ks.pop(); return prev ? +d[prev] : 0; };
+  const esUSD = c => c?.moneda==='USD';
+  const retainerArs = (c, ym) => esUSD(c) ? Math.round(retainerAt(c, ym)*dolarAt(ym)) : retainerAt(c, ym);
+  async function dolarFetch(silencio){
+    try{
+      const r = await fetch('https://dolarapi.com/v1/dolares/blue', { cache:'no-store' }); if(!r.ok) throw new Error('HTTP '+r.status);
+      const j = await r.json(), v = +j.venta; if(!(v>0)) throw new Error('sin dato');
+      dolares()[UI.ym()] = v; S.dolarAt = new Date().toISOString(); save(); render();
+      if(!silencio) UI.toast(`Dólar blue actualizado: ${fmt(v)}`,'💵');
+    }catch(e){ if(!silencio) UI.toast('No pude traer el dólar blue: cargalo a mano','⚠️'); }
+  }
   const cliCands = ym => S.clientes.filter(x=>(!(x.estado==='inactivo' && !x.finServicio) && enRango(x.inicioServicio, x.finServicio, ym)) || ovGet(ym,'cli',x.id).in);
   function cliRow(x, ym){
-    const o = ovGet(ym,'cli',x.id), base = retainerAt(x, ym)+extrasOf(x.id, ym), monto = o.monto ?? base, cob = isCobrado(x.id, ym);
+    const o = ovGet(ym,'cli',x.id), usd = esUSD(x), tc = usd ? dolarAt(ym) : 1, baseOrig = retainerAt(x, ym)+extrasOf(x.id, ym);
+    const base = usd ? Math.round(baseOrig*tc) : baseOrig, monto = o.monto ?? base, cob = isCobrado(x.id, ym);
     const pendiente = cob ? 0 : o.pendiente!=null ? Math.min(+o.pendiente||0, monto) : monto;
-    return { id:x.id, nombre:x.nombre, tipo:x.tipo, moneda:x.moneda, estuvo:!paused(x.id, ym), monto, base, total:monto, cobrado: cob ? 'si' : o.pendiente!=null ? 'parcial' : 'no', pendiente, com:comOf(x, ym), rec:o.rec||null, fac:o.fac||null };
+    return { id:x.id, nombre:x.nombre, tipo:x.tipo, moneda:x.moneda, usd: usd ? { monto: o.monto!=null && tc ? Math.round(o.monto/tc*100)/100 : baseOrig, tc } : null, estuvo:!paused(x.id, ym), monto, base, total:monto, cobrado: cob ? 'si' : o.pendiente!=null ? 'parcial' : 'no', pendiente, com:comOf(x, ym), rec:o.rec||null, fac:o.fac||null };
   }
   const proRows = ym => projectsOf(ym).filter(p=>!ovGet(ym,'pro',p.id).off).map(p=>{ const m = +p.monto||0, cob = p.estado==='cobrado', par = !cob && p.pendienteParcial!=null;
     return { id:p.id, nombre:p.nombre, cliente:p.cliente, monto:m, costo:+p.empCosto||0, cobrado: cob ? 'si' : par ? 'parcial' : 'no', pendiente: cob ? 0 : par ? Math.min(+p.pendienteParcial||0, m) : m, com:comOf(p), rec:ovGet(ym,'pro',p.id).rec||null, fac:ovGet(ym,'pro',p.id).fac||null }; });
@@ -247,7 +262,7 @@
     const p1 = v => (Math.round(v*10)/10).toLocaleString('es-AR')+'%';
     const fila = (nombre, actual, desde) => { const a = inflDesde(desde), sug = Math.round(actual*(1+a.pct/100)/1000)*1000;
       return `<tr><td>${esc(nombre)}</td><td style="text-align:right">${fmt(actual)}</td><td class="xs faint">${ymLabel(desde,1)}</td><td style="text-align:right;color:${a.pct>=10?'var(--red)':a.pct>=5?'var(--yellow)':'inherit'}">${a.meses?p1(a.pct):'—'}</td><td style="text-align:right" class="b">${a.pct>0.5?fmt(sug):'—'}</td></tr>`; };
-    const clientes = S.clientes.filter(c=>c.estado!=='inactivo' && !(c.finServicio && c.finServicio<UI.ym())).map(c=>({ n:c.nombre, a:retainerAt(c, UI.ym()), d:ultCambio(c.retainerHistory, c.inicioServicio) })).filter(x=>x.a>0);
+    const clientes = S.clientes.filter(c=>!esUSD(c) && c.estado!=='inactivo' && !(c.finServicio && c.finServicio<UI.ym())).map(c=>({ n:c.nombre, a:retainerAt(c, UI.ym()), d:ultCambio(c.retainerHistory, c.inicioServicio) })).filter(x=>x.a>0);
     const sueldos = S.empleados.filter(e=>e.estado!=='inactivo' && !isSocio(e) && !esFree(e, UI.ym())).map(e=>({ n:e.nombre, a:sueldoAt(e, UI.ym()), d:ultCambio(e.sueldoHistory, e.inicioLaboral) })).filter(x=>x.a>0);
     const tabla = (titulo, rows, col) => rows.length ? `<div class="xs faint b" style="letter-spacing:1px;margin:14px 0 6px">${titulo}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>${col}</th><th style="text-align:right">Hoy</th><th>Último aumento</th><th style="text-align:right">Inflación desde entonces</th><th style="text-align:right">Recomendado</th></tr></thead>
@@ -335,7 +350,7 @@
           <div class="row" style="gap:6px">${[['mes','Este mes'],['hist','📅 Mes por mes']].map(([k,l])=>`<button class="chip ${cliView===k?'on':''}" onclick="Fin.cliView('${k}')">${l}</button>`).join('')}</div></div>
           ${cliView==='hist' ? mesPorMes() : rows.length?`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cliente</th><th style="text-align:right">Mensual</th><th style="text-align:right">Puntuales</th><th style="text-align:right">Total</th><th class="hide-m" style="text-align:right">% del mes</th><th>Estado</th></tr></thead><tbody>
             ${rows.map(r=>`<tr><td><div class="b">${esc(r.nombre)}</div><div class="xs faint">${esc(r.soloProyecto?'Solo proyecto':TIPO[r.tipo]||'')}${r.proy.length?' · '+r.proy.map(p=>`<a href="#" title="Editar" onclick="Fin.editIngreso('p','${p.id}');return false">${esc(p.nombre)} ✎</a>`).join(', '):''}</div></td>
-              <td style="text-align:right;white-space:nowrap">${r.soloProyecto?'—':`<a href="#" class="editable" title="Editar monto" onclick="Fin.editIngreso('c','${r.id}');return false">${r.total?fmt(r.total,r.moneda):'—'} ✎</a> <a href="#" title="Sacar de este mes" style="text-decoration:none" onclick="Fin.quitar('c','${r.id}');return false">🗑</a>`}</td><td style="text-align:right">${r.proyMonto?fmt(r.proyMonto):'—'}</td><td style="text-align:right" class="b">${fmt(r.suma)}</td>
+              <td style="text-align:right;white-space:nowrap">${r.soloProyecto?'—':`<a href="#" class="editable" title="Editar monto" onclick="Fin.editIngreso('c','${r.id}');return false">${r.total?fmt(r.total):'—'}${r.usd?` <span class="xs faint">(U$S ${r.usd.monto.toLocaleString('es-AR')})</span>`:''} ✎</a> <a href="#" title="Sacar de este mes" style="text-decoration:none" onclick="Fin.quitar('c','${r.id}');return false">🗑</a>`}</td><td style="text-align:right">${r.proyMonto?fmt(r.proyMonto):'—'}</td><td style="text-align:right" class="b">${fmt(r.suma)}</td>
               <td class="hide-m" style="text-align:right"><div class="row" style="justify-content:flex-end"><div class="bar" style="width:70px"><div style="width:${M.ing?r.suma/M.ing*100:0}%;background:var(--green)"></div></div><span class="xs">${M.ing?Math.round(r.suma/M.ing*100):0}%</span></div></td>
               <td>${cobroTag(r)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">No hay clientes activos este mes. Agregalos con “＋ Ingreso fijo” en la cuenta del mes.</div>'}
           ${cliView==='mes'?'<p class="xs faint" style="margin-top:8px">Tocá el monto ✎ para cambiarlo (solo este mes o desde este mes en adelante).</p>':''}</div>
@@ -352,7 +367,7 @@
   // Reparto: primero se separa el % de la agencia y lo que queda se divide entre los socios.
   const reparto = () => { const r = S.reparto || {}; return { agencia: r.agencia ?? 20, socios: (r.socios && r.socios.length) ? r.socios : [{ nombre:'Dio', pct:50 }, { nombre:'Santi', pct:50 }] }; };
   function cuentaDe(M){
-    const ing = [...M.cli.map(x=>({ kind:'c', id:x.id, nombre:x.nombre, det:TIPO[x.tipo]||'Mensual', monto:+x.total||0, entro:(+x.total||0)-(+x.pendiente||0), cob:x.cobrado, com:x.com, rec:x.rec, fac:x.fac })),
+    const ing = [...M.cli.map(x=>({ kind:'c', id:x.id, nombre:x.nombre, det:(TIPO[x.tipo]||'Mensual')+(x.usd?` · U$S ${x.usd.monto.toLocaleString('es-AR')} × ${x.usd.tc?fmt(x.usd.tc):'¿dólar?'} (blue)`:''), monto:+x.total||0, entro:(+x.total||0)-(+x.pendiente||0), cob:x.cobrado, com:x.com, rec:x.rec, fac:x.fac })),
       ...M.pro.map(p=>({ kind:'p', id:p.id, nombre:p.cliente||p.nombre, det:'Puntual · '+(p.nombre||''), monto:+p.monto||0, entro:(+p.monto||0)-(+p.pendiente||0), cob:p.cobrado, com:p.com, rec:p.rec, fac:p.fac }))];
     const R = reparto(), sum = (a,k) => a.reduce((s,x)=>s+x[k],0);
     const tot = { debe:sum(ing,'monto'), entro:sum(ing,'entro') }, gas = M.gas;
@@ -376,6 +391,7 @@
           : `<button class="tag" style="border:1px dashed var(--border);cursor:pointer;background:none" title="Marcar que ya se le mandó la factura" onclick="Fin.factura('${x.kind}','${x.id}')">🧾 Sin factura</button>`}</div>`;
     return `<div class="card" style="margin-bottom:20px"><div class="card-h"><h3>🧮 La cuenta del mes</h3><span class="sub">${ymLabel(M.ym)}</span><span class="grow"></span>
         <button class="btn g sm" onclick="Fin.addFijo2()">＋ Ingreso fijo</button><button class="btn g sm" onclick="Fin.addPuntual()">＋ Proyecto / puntual</button><button class="btn ok sm" onclick="Fin.wpp()">💬 Exportar a WhatsApp</button><button class="btn g sm" onclick="Fin.editReparto()">⚙ Reparto</button></div>
+      ${S.clientes.some(esUSD)?`<div class="xs faint" style="margin:-4px 0 10px">💵 Dólar blue de ${ymLabel(M.ym)}: <b>${dolarAt(M.ym)?fmt(dolarAt(M.ym)):'sin dato'}</b> <a href="#" onclick="Fin.dolarEdit();return false">✎ cambiar</a> · <a href="#" onclick="Fin.dolarTraer();return false">⟳ actualizar</a></div>`:''}
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Concepto</th><th>¿Pagó?</th><th style="text-align:right">Si cobramos todo</th><th style="text-align:right">Con lo cobrado</th></tr></thead><tbody>
         ${sec('💰 LO QUE ENTRA DE CLIENTES')}
         ${ing.length ? ing.map(x=>`<tr><td><div class="b">${esc(x.nombre)} <a href="#" class="xs" style="text-decoration:none" title="Editar monto" onclick="Fin.editIngreso('${x.kind}','${x.id}');return false">✎</a> <a href="#" class="xs" style="text-decoration:none" title="${x.kind==='c'?'Sacar de este mes':'Eliminar'}" onclick="Fin.quitar('${x.kind}','${x.id}');return false">🗑</a></div><div class="xs faint">${esc(x.det)}${x.com?` · <span class="tag t-purple" style="font-size:11px" title="Se descuenta abajo, en Comisiones">💸 Comisión ${comTxt(x.com)}${x.com.para?' → '+esc(x.com.para):''}: ${fmt(comMonto(x.com, x.monto))}</span>`:''}</div></td><td>${tag(x)}</td>${n(x.monto)}${n(x.entro)}</tr>`).join('') : '<tr><td colspan="4" class="small faint">Sin ingresos cargados este mes. Usá “＋ Ingreso fijo” o “＋ Proyecto / puntual”.</td></tr>'}
@@ -460,12 +476,12 @@
     for(let i=0;i<12;i++){
       const ym = ymAdd(now,i);
       const activos = S.clientes.filter(c=>vigente(c, ym) || (i>0 && !c.finServicio && c.estado!=='inactivo' && (!c.inicioServicio || c.inicioServicio<=ym)));
-      const ret = activos.reduce((s,c)=>s+retainerAt(c, ym),0);
+      const ret = activos.reduce((s,c)=>s+retainerArs(c, ym),0);
       const proy = S.proyectos.filter(p=>p.fecha && p.fecha.slice(0,7)===ym && isOneShot(p)).reduce((s,p)=>s+(+p.monto||0),0);
       const emps = S.empleados.filter(e=>empActivo(e, ym) || (i>0 && !isSocio(e) && e.estado!=='inactivo' && !e.finLaboral));
       const equipo = emps.reduce((s,e)=>s+(esFree(e, ym) ? porCuenta(e, ym).total : sueldoAt(e, ym)),0);
       const fijosMes = fjRows(ym).filter(g=>g.incluir).reduce((s,g)=>s+g.monto,0);
-      const comis = activos.reduce((s,c)=>{ const k = comOf(c, ym); return s + (k ? comMonto(k, retainerAt(c, ym)) : 0); },0);
+      const comis = activos.reduce((s,c)=>{ const k = comOf(c, ym); return s + (k ? comMonto(k, retainerArs(c, ym)) : 0); },0);
       const ing = ret + proy + (i>0?extraCliente:0), gas = equipo + fijosMes + comis;
       fut.push({ ym, ret, proy, ing, equipo, fijos:fijosMes, comis, gas, neto:ing-gas });
     }
@@ -611,6 +627,12 @@
   const syncPend = x => { if(x.cobrado==='si') x.pendiente = 0; else if(x.cobrado==='no') x.pendiente = +x.monto||0; else if(+x.pendiente>+x.monto) x.pendiente = +x.monto; };
   window.Fin = {
     inflTraer(){ inflFetch(false); },
+    dolarTraer(){ dolarFetch(false); },
+    dolarEdit(){
+      UI.form({ title:`💵 Dólar blue · ${ymLabel(cursor)}`, values:{ v: dolarAt(cursor)||'' }, fields:[
+        { k:'v', label:'Cotización (venta)', type:'number', req:true, hint:'Se usa para pasar a pesos los clientes en dólares de este mes.' } ],
+      onSubmit:v=>{ dolares()[cursor] = +v.v||0; save(); render(); } });
+    },
     inflEdit(ym){
       UI.form({ title:'📈 Inflación de un mes', values:{ ym: ym || ymAdd(UI.ym(),-1), v: ym ? infl()[ym] : '' }, fields:[
         { k:'ym', label:'Mes', type:'month', req:true, half:true }, { k:'v', label:'Inflación (%)', type:'number', req:true, half:true, placeholder:'Ej: 2.7' },
@@ -712,19 +734,21 @@
       UI.form({ title:`＋ Ingreso fijo · ${ymLabel(ym)}`, submit:'Agregar', fields:[
         { k:'cid', label:'Cliente', type:'select', options:[['__new','＋ Cliente nuevo'], ...act.map(c=>[String(c.id), c.nombre+(c.estado==='inactivo'?' (inactivo)':'')])] },
         { k:'nombre', label:'Nombre (si es nuevo)', placeholder:'Nombre del cliente' },
-        { k:'tipo', label:'Servicio', type:'select', options:Object.entries(TIPO), half:true }, { k:'monto', label:'Monto mensual', type:'number', req:true, half:true },
+        { k:'tipo', label:'Servicio', type:'select', options:Object.entries(TIPO) },
+        { k:'moneda', label:'Moneda', type:'select', half:true, options:[['ARS','$ Pesos'],['USD','U$S Dólares']] }, { k:'monto', label:'Monto mensual', type:'number', req:true, half:true, hint:'Si es en dólares, se pasa a pesos con el dólar blue de cada mes.' },
         { k:'cobrado', label:`¿Pagó ${ymLabel(ym)}?`, type:'select', options:[['no','Todavía no'],['si','✓ Sí, pagó']] },
         { k:'h', type:'html', html:'<p class="xs faint">Queda como ingreso fijo desde este mes en adelante (se repite todos los meses hasta que lo des de baja).</p>' },
       ], onSubmit:v=>{
         let c = v.cid!=='__new' && S.clientes.find(x=>String(x.id)===v.cid);
         if(!c && !(v.nombre||'').trim()){ UI.toast('Poné el nombre del cliente','👆'); return false; }
         const monto = +v.monto||0;
-        if(!c){ c = { id:Date.now(), nombre:v.nombre.trim(), tipo:v.tipo, retainer:monto, moneda:'ARS', estado:'activo', inicioServicio:ym, retainerHistory:[], empleadoIds:[], presupuesto:null }; S.clientes.push(c); }
-        c.estado = 'activo'; c.tipo = v.tipo || c.tipo; if(c.finServicio && c.finServicio<ym) c.finServicio = '';
+        if(!c){ c = { id:Date.now(), nombre:v.nombre.trim(), tipo:v.tipo, retainer:monto, moneda:v.moneda||'ARS', estado:'activo', inicioServicio:ym, retainerHistory:[], empleadoIds:[], presupuesto:null }; S.clientes.push(c); }
+        c.estado = 'activo'; c.tipo = v.tipo || c.tipo; c.moneda = v.moneda || 'ARS'; if(c.finServicio && c.finServicio<ym) c.finServicio = '';
+        if(c.moneda==='USD' && !dolarAt(ym)) setTimeout(()=>dolarFetch(false), 300);
         if(!c.inicioServicio || c.inicioServicio>ym) c.inicioServicio = ym;
         c.retainerHistory = (c.retainerHistory||[]).filter(h=>h.desde!==ym); c.retainerHistory.push({ monto, desde:ym, nota:'Cargado' }); c.retainer = monto; c.presupuesto = null;
         setPaused(c.id, ym, false); setCobro(c.id, ym, v.cobrado==='si'); ovSet(ym,'cli',c.id,{ monto:null, pendiente:null });
-        touch(ym); render(); UI.toast(`${c.nombre}: ${fmt(monto)} por mes`,'💰'); } });
+        touch(ym); render(); UI.toast(`${c.nombre}: ${c.moneda==='USD'?'U$S '+monto.toLocaleString('es-AR'):fmt(monto)} por mes`,'💰'); } });
     },
     addPuntual(ymArg){
       const ym = ymArg || cursor, today = UI.today(), def = today.slice(0,7)===ym ? today : ym+'-15';
@@ -772,14 +796,18 @@
       if(kind==='c'){
         const c = S.clientes.find(sid); if(!c) return; const r = cliRow(c, ym);
         UI.form({ title:`✎ ${c.nombre} · ${ymLabel(ym)}`, submit:'Guardar', fields:[
-          { k:'monto', label:`Monto de ${ymLabel(ym)}`, type:'number', default:r.monto, req:true },
+          { k:'moneda', label:'Moneda', type:'select', half:true, default:c.moneda||'ARS', options:[['ARS','$ Pesos'],['USD','U$S Dólares']] },
+          { k:'monto', label:`Monto de ${ymLabel(ym)}`, type:'number', default: r.usd ? r.usd.monto : r.monto, req:true, half:true, hint: r.usd ? `En dólares. Con el blue de ${ymLabel(ym)} (${dolarAt(ym)?fmt(dolarAt(ym)):'sin dato'}) son ${fmt(r.monto)}.` : 'Si lo cambiás a dólares, poné el monto en dólares.' },
           { k:'alcance', label:'¿Desde cuándo?', type:'select', options:[['adelante',`Desde ${ymLabel(ym)} en adelante (nuevo precio)`],['solo',`Solo ${ymLabel(ym)} (los demás meses quedan igual)`]] },
           ...comFields(c.comision),
           ...((c.retainerHistory||[]).length ? [{ k:'h', type:'html', html:`<div class="xs faint" style="margin-top:4px"><b>Historial de precios:</b> ${[...c.retainerHistory].sort((a,b)=>a.desde.localeCompare(b.desde)).map(h=>`${ymLabel(h.desde,1)} ${fmt(h.monto)}`).join(' → ')}</div>` }] : []),
         ], danger:{ label:'🗑 Sacar / dar de baja', fn:()=>setTimeout(()=>Fin.quitar('c', id, ym), 60) },
         onSubmit:v=>{ const monto = +v.monto||0;
           c.comision = comFrom(v, c.comision, ym);
-          if(v.alcance==='solo') ovSet(ym,'cli',c.id,{ monto: monto===r.base ? null : monto });
+          const cambioMoneda = (v.moneda||'ARS') !== (c.moneda||'ARS'); c.moneda = v.moneda || 'ARS';
+          if(c.moneda==='USD' && !dolarAt(ym)) setTimeout(()=>dolarFetch(false), 300);
+          const enPesos = c.moneda==='USD' ? Math.round(monto*dolarAt(ym)) : monto;
+          if(v.alcance==='solo' && !cambioMoneda) ovSet(ym,'cli',c.id,{ monto: enPesos===r.base ? null : enPesos });
           else {
             const base = monto - extrasOf(c.id, ym);
             c.retainerHistory = (c.retainerHistory||[]).length ? c.retainerHistory : [{ monto:c.presupuesto ?? c.retainer ?? 0, desde:c.inicioServicio||ym, nota:'Inicial' }];
@@ -957,6 +985,8 @@
       if(window.Store){ Store.setDocs(['ops','team']); Store.init().then(()=>{ if(tab==='capacidad') render(); }).catch(()=>{}); }
       // Inflación: se actualiza sola una vez por semana, sin avisar
       if(!S.inflacionAt || Date.now()-new Date(S.inflacionAt) > 7*864e5) setTimeout(()=>inflFetch(true), 1500);
+      // Dólar blue: cada 6 horas, solo si hay clientes en dólares
+      if(S.clientes.some(esUSD) && (!S.dolarAt || Date.now()-new Date(S.dolarAt) > 6*36e5)) setTimeout(()=>dolarFetch(true), 2000);
     } }
     FinGate.check();
   });
