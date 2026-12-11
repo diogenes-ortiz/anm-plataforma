@@ -236,6 +236,7 @@
     const opt = (ic, t, d, fn) => `<div class="li click" onclick="UI.close();${fn}"><span style="font-size:20px">${ic}</span><div class="grow"><div class="b">${t}</div><div class="xs faint">${d}</div></div></div>`;
     UI.modal(`<h2>＋ Crear<button class="icon-btn x" data-close>✕</button></h2><div class="list">
       ${App.onlySales()?'':[
+        ...(App.me()?.role==='invitado' ? [] : [opt('🏢','Cliente nuevo','Sumar un cliente a Operaciones (mensual o one shot)','Ops.editClient()')]),
         opt('📡','Actualización de cliente','¿En qué estamos con un cliente?','Ops.updateClient()'),
         opt('✅','Tarea','Algo que hay que hacer, con responsable y fecha','Ops.editTask()'),
         opt('🗓️','Pieza de contenido','Post, reel, campaña o entrega en el calendario','Ops.editContent()'),
