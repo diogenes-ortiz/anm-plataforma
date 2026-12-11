@@ -96,36 +96,43 @@
     return '';
   };
 
-  function alerts(){
+  // Alertas de Ventas: con clave para poder descartarlas (BUG-18) y sin avisar por
+  // prospectos que ya son clientes activos (BUG-21)
+  const normN = x => (x||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
+  const yaEsCliente = l => (window.Ops ? Ops.activeClients() : []).some(c=>normN(c.name)===normN(l.company));
+  function allAlerts(){
     const t = UI.today(), out = [];
     L().filter(inUnit).forEach(l=>{
       const link = '#/crecimiento/lead/'+l.id;
+      if(OPEN.includes(l.stage) && yaEsCliente(l)) return;
       if(OPEN.includes(l.stage) && l.nextFollowUp && l.nextFollowUp<=t)
-        out.push({ level:l.nextFollowUp<t?'danger':'warn', icon:'📞', title:`Toca contactar: ${l.company}`, desc:`${l.nextAction||'Hacer seguimiento'} · ${l.nextFollowUp<t?'vencido '+UI.fdate(l.nextFollowUp):'hoy'}`, link, to:l.ownerId });
-      else if(OPEN.includes(l.stage) && l.stage!=='objetivo' && UI.diffDays((l.stageAt||l.createdAt).slice(0,10))>21 && !l.nextFollowUp)
-        out.push({ level:'warn', icon:'🧊', title:`${l.company} se enfrió`, desc:`Hace ${UI.diffDays((l.stageAt||l.createdAt).slice(0,10))} días en “${stage(l.stage)[1]}” y sin próximo contacto.`, link, to:l.ownerId });
-      if(l.stage==='ppt' && UI.diffDays((l.stageAt||l.createdAt).slice(0,10))>5)
-        out.push({ level:'warn', icon:'🖼️', title:`PPT de ${l.company}: hace ${UI.diffDays((l.stageAt||l.createdAt).slice(0,10))} días en armado`, desc:'Un prospecto interesado se enfría si la propuesta tarda. ¿Qué falta para presentarla?', link, to:l.ownerId });
-      if(l.stage==='ex' && l.winbackDate && l.winbackDate<=t)
-        out.push({ level:'warn', icon:'↩️', title:`Momento de recontactar a ${l.company}`, desc:`Ex cliente${l.churnReason?' · se fue por: '+l.churnReason:''}`, link, to:l.ownerId });
+        out.push({ key:`g-fu-${l.id}-${l.nextFollowUp}`, level:l.nextFollowUp<t?'danger':'warn', icon:'📞', title:`Toca contactar: ${l.company}`, desc:`${l.nextAction||'Hacer seguimiento'} · ${l.nextFollowUp<t?'vencido '+UI.fdate(l.nextFollowUp):'hoy'}`, link, to:l.ownerId });
+      else if(OPEN.includes(l.stage) && l.stage!=='objetivo' && UI.diffDays(UI.day(l.stageAt||l.createdAt))>21 && !l.nextFollowUp)
+        out.push({ key:`g-cold-${l.id}-${l.stage}`, level:'warn', icon:'🧊', title:`${l.company} se enfrió`, desc:`Hace ${UI.diffDays(UI.day(l.stageAt||l.createdAt))} días en “${stage(l.stage)[1]}” y sin próximo contacto.`, link, to:l.ownerId });
+      if(l.stage==='ppt' && UI.diffDays(UI.day(l.stageAt||l.createdAt))>5)
+        out.push({ key:`g-ppt-${l.id}`, level:'warn', icon:'🖼️', title:`PPT de ${l.company}: hace ${UI.diffDays(UI.day(l.stageAt||l.createdAt))} días en armado`, desc:'Un prospecto interesado se enfría si la propuesta tarda. ¿Qué falta para presentarla?', link, to:l.ownerId });
+      if(l.stage==='ex' && l.winbackDate && l.winbackDate<=t && !yaEsCliente(l))
+        out.push({ key:`g-wb-${l.id}-${l.winbackDate}`, level:'warn', icon:'↩️', title:`Momento de recontactar a ${l.company}`, desc:`Ex cliente${l.churnReason?' · se fue por: '+l.churnReason:''}`, link, to:l.ownerId });
     });
     return out;
   }
+  function alerts(){ const d = window.Ops ? Ops.dismissedKeys() : new Set(); return allAlerts().filter(a=>!d.has(a.key)); }
   const inUnit = l => !l.units?.length || App.matchUnit(l.units);
   const byGanas = (a,b) => (b.ganas||0)-(a.ganas||0) || (a.rank||999)-(b.rank||999) || a.company.localeCompare(b.company);
 
   // ── Vistas ──────────────────────────────────────────────────────────────────
   // 'Hoy toca contactar' (viewToday) quedó fuera por ahora: Ventas abre en el Pipeline
-  const TABS = [['pipeline','Pipeline'],['contactos','Base de contactos'],['ex','Ex clientes'],['mensajes','Mensajes'],['metricas','Métricas']];
+  const TABS = [['pipeline','Pipeline'],['clientes','⭐ Clientes actuales'],['contactos','Base de contactos'],['ex','Ex clientes'],['mensajes','Mensajes'],['metricas','Métricas']];
   let q = '', stageF = '', ganasF = 0;
+  const qRender = UI.debounce(()=>{ const pos = document.activeElement?.selectionStart; App.render(); const i = UI.$('.search input'); if(i){ i.focus(); try{ i.setSelectionRange(pos,pos); }catch(e){} } });
 
   App.route('crecimiento', ([tab='pipeline', id])=>{
     if(tab==='lead') return leadDetail(id);
     const tabs = `<div class="tabs">${TABS.map(([k,l])=>`<a href="#/crecimiento/${k}" class="${tab===k?'active':''}">${l}</a>`).join('')}</div>`;
-    const views = { pipeline:viewPipeline, contactos:viewContacts, ex:viewEx, mensajes:viewTemplates, metricas:viewMetrics };
+    const views = { pipeline:viewPipeline, clientes:viewPortfolio, contactos:viewContacts, ex:viewEx, mensajes:viewTemplates, metricas:viewMetrics };
     const v = (views[tab]||viewPipeline)();
     const sheetBar = `<div class="row wrap" style="gap:8px;margin:-6px 0 14px"><span class="small muted grow">${Store.setting('salesSheetAt','') ? `Datos del Sheet comercial · actualizado ${UI.ago(Store.setting('salesSheetAt'))}` : 'Los prospectos salen del Google Sheet comercial.'} <a href="${esc(sheetUrl())}" target="_blank">Abrir Sheet ↗</a></span>${App.isAdmin()?'<button class="btn sm p" onclick="Growth.syncSheet()">⟳ Traer del Sheet</button>':''}</div>`;
-    return { title:'Ventas', crumb:'Prospectos y seguimiento comercial', html: tabs + sheetBar + `<div class="toolbar">${App.unitBar()}</div>` + v.html, after:v.after };
+    return { title:'Ventas', crumb:'Prospectos y seguimiento comercial', html: tabs + (tab==='clientes' ? '' : sheetBar) + `<div class="toolbar">${App.unitBar()}</div>` + v.html, after:v.after };
   });
 
   function leadRow(l, action=true){
@@ -136,7 +143,7 @@
         ${l.nextAction?`<div class="xs" style="margin-top:3px">→ ${esc(l.nextAction)}</div>`:''}</div>
       ${flames(l.ganas, l.id)}
       <span class="tag hide-m">${s[2]} ${s[1]}${l.touches?` · ${l.touches} toque${l.touches>1?'s':''}`:''}</span>
-      ${l.nextFollowUp?`<span class="tag ${over?'t-red':l.nextFollowUp===UI.today()?'t-yellow':''}">${UI.fdate(l.nextFollowUp)}</span>`:''}
+      ${l.nextFollowUp?`<span class="tag ${over?'t-red':l.nextFollowUp===UI.today()?'t-yellow':''}">${UI.fdate(l.nextFollowUp)}</span><button class="icon-btn" title="Posponer o sacar el seguimiento" onclick="event.stopPropagation();Growth.snooze('${l.id}')">⏰</button>`:''}
       ${action?`<button class="btn xs p" onclick="event.stopPropagation();Growth.compose('${l.id}')">✉️ Mensaje</button>`:''}</div>`;
   }
 
@@ -145,7 +152,7 @@
     const due = leads.filter(l=>OPEN.includes(l.stage) && l.nextFollowUp && l.nextFollowUp<=t).sort((a,b)=>a.nextFollowUp.localeCompare(b.nextFollowUp)||byGanas(a,b));
     const fresh = leads.filter(l=>l.stage==='objetivo' && !l.touches).sort(byGanas);
     const week = leads.filter(l=>OPEN.includes(l.stage) && l.nextFollowUp>t && l.nextFollowUp<=UI.addDays(t,7)).sort((a,b)=>a.nextFollowUp.localeCompare(b.nextFollowUp));
-    const wk = Game.weekStart(), sent = Store.all('growth','interactions').filter(x=>x.at>=wk && x.type!=='etapa').length;
+    const wk = Game.weekStart(), sent = Store.all('growth','interactions').filter(x=>UI.day(x.at)>=wk && x.type!=='etapa').length;
     const hasHunter = leads.some(l=>l.source==='Hunter (investigación)');
     return { html:`
       <div class="grid g4" style="margin-bottom:22px">
@@ -160,7 +167,7 @@
         <div class="card"><div class="card-h"><h3>📞 Seguimientos de hoy</h3><span class="sub">${due.length}</span></div>${due.length?`<div class="list">${due.map(l=>leadRow(l)).join('')}</div>`:'<div class="empty small">Nada vencido. 🎉</div>'}</div>
         <div class="card"><div class="card-h"><h3>🎯 Para escribirles por primera vez</h3><span class="sub">ordenados por ganas</span></div>${fresh.length?`<div class="list">${fresh.slice(0,15).map(l=>leadRow(l)).join('')}</div>${fresh.length>15?`<a class="xs" href="#/crecimiento/contactos">Ver los ${fresh.length} →</a>`:''}`:'<div class="empty small">No hay prospectos sin contactar.</div>'}</div>
       </div><div class="col" style="gap:18px">
-        ${(()=>{ const ppts = leads.filter(l=>l.stage==='ppt').sort(byGanas); return `<div class="card"><div class="card-h"><h3>🖼️ PPTs en armado</h3><span class="sub">${ppts.length}</span></div>${ppts.length?`<div class="list">${ppts.map(l=>`<div class="li click" onclick="App.go('#/crecimiento/lead/${l.id}')"><div class="grow"><div class="small b ellip">${esc(l.company)}</div><div class="xs faint">${esc(label(PPT_ST,l.pptStatus||'armar'))} · hace ${UI.diffDays((l.stageAt||l.createdAt).slice(0,10))} días</div></div>${l.pptLink?'<span class="tag t-green">link ✓</span>':''}</div>`).join('')}</div>`:'<div class="small faint">Cuando alguien se interese, pasalo a “Armando la PPT” y se crea la tarea sola.</div>'}</div>`; })()}
+        ${(()=>{ const ppts = leads.filter(l=>l.stage==='ppt').sort(byGanas); return `<div class="card"><div class="card-h"><h3>🖼️ PPTs en armado</h3><span class="sub">${ppts.length}</span></div>${ppts.length?`<div class="list">${ppts.map(l=>`<div class="li click" onclick="App.go('#/crecimiento/lead/${l.id}')"><div class="grow"><div class="small b ellip">${esc(l.company)}</div><div class="xs faint">${esc(label(PPT_ST,l.pptStatus||'armar'))} · hace ${UI.diffDays(UI.day(l.stageAt||l.createdAt))} días</div></div>${l.pptLink?'<span class="tag t-green">link ✓</span>':''}</div>`).join('')}</div>`:'<div class="small faint">Cuando alguien se interese, pasalo a “Armando la PPT” y se crea la tarea sola.</div>'}</div>`; })()}
         <div class="card"><div class="card-h"><h3>📅 Próximos 7 días</h3></div>${week.length?`<div class="list">${week.map(l=>`<div class="li click" onclick="App.go('#/crecimiento/lead/${l.id}')"><div class="grow small b ellip">${esc(l.company)}</div><span class="tag">${UI.fdate(l.nextFollowUp)}</span></div>`).join('')}</div>`:'<div class="small faint">Sin seguimientos agendados.</div>'}</div>
         <div class="card small"><div class="card-h"><h3>Cómo funciona la secuencia</h3></div>
           <div class="muted" style="line-height:1.7">1º toque: una observación concreta de su negocio.<br>2º toque (4 días después): aportar una idea, no “¿viste mi mensaje?”.<br>3º toque: credencial del rubro (MiPileta).<br>Cada envío queda registrado y agenda solo el próximo contacto.</div></div>
@@ -172,7 +179,7 @@
     const cols = STAGES.filter(s=>OPEN.includes(s[0])||s[0]==='ganado');
     const lanes = cols.map(([k,l,e])=>{
       let items = leads.filter(x=>x.stage===k);
-      if(k==='ganado') items = items.filter(x=>UI.diffDays((x.stageAt||x.updatedAt).slice(0,10))<=60);
+      if(k==='ganado') items = items.filter(x=>UI.diffDays(UI.day(x.stageAt||x.updatedAt))<=60);
       items.sort(byGanas);
       return `<div class="lane" data-lane="${k}"><div class="lane-h">${e} ${l} <span class="n">${items.length}</span></div>
         ${items.map(leadCard).join('')}
@@ -223,6 +230,54 @@
         ${Object.keys(reasons).length?Object.entries(reasons).sort((a,b)=>b[1]-a[1]).map(([r,n])=>`<div style="margin-bottom:12px"><div class="row small"><span class="grow">${esc(r)}</span><b>${n}</b></div><div class="bar"><div style="width:${n/Math.max(...Object.values(reasons))*100}%;background:var(--red)"></div></div></div>`).join(''):'<div class="small faint">Registrá los motivos para detectar patrones.</div>'}</div></div>` };
   }
 
+  // ── ⭐ Clientes actuales: portfolio para mandar por WhatsApp (links + servicios) ──
+  // Vive en Ventas (growth/portfolio) para que también lo vea el rol Solo Ventas.
+  const PF = () => Store.all('growth','portfolio').sort((a,b)=>(a.orden??999)-(b.orden??999) || a.name.localeCompare(b.name));
+  const pfLinks = c => [['🌐', c.web], ['📸', c.instagram], ...String(c.otros||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{ const i = l.search(/https?:\/\//); return i>0 ? ['🔗 '+l.slice(0,i).replace(/[:\-–\s]+$/,''), l.slice(i).trim()] : ['🔗', l]; })].filter(x=>x[1]);
+  const pfServ = c => [...(c.units||[]).map(u=>App.unit(u).label), ...String(c.extra||'').split(',').map(x=>x.trim()).filter(Boolean)];
+  const fixUrl = u => !u ? '' : /^https?:\/\//i.test(u) ? u : 'https://'+u.replace(/^@/,'instagram.com/');
+  function pfTexto(list, intro){
+    const L = intro ? [intro, ''] : [];
+    list.forEach((c,i)=>{ if(i) L.push('');
+      L.push(`*${c.name}*${c.rubro?` — ${c.rubro}`:''}`);
+      const sv = pfServ(c); if(sv.length) L.push(`✅ ${sv.join(' · ')}`);
+      pfLinks(c).forEach(([ic,u])=>L.push(`${ic} ${fixUrl(u)}`)); });
+    return L.join('\n');
+  }
+  // Links públicos encontrados (web e Instagram oficiales). Se usan para completar los que están vacíos.
+  const LINKS_CONOCIDOS = {
+    mipileta:        { web:'mipileta.com.ar' },
+    hidronorte:      { web:'https://hidronorte.com.ar/' },
+    coarmi:          { web:'https://www.coarmi.com.ar/', instagram:'https://www.instagram.com/coarmi___/' },
+    froz:            { web:'https://frozice.com/', instagram:'https://www.instagram.com/frozicearg/' },
+    matchpointpadel: { web:'https://matchpointpadel.com.ar/' },
+    matchpoint:      { web:'https://matchpointpadel.com.ar/' },
+  };
+  // Links que se corrigieron: si el cliente tiene el viejo, se reemplaza por el correcto
+  const LINKS_VIEJOS = ['instagram.com/froz.heladeriabar', 'hidronorte.com.ar', 'coarmi.com.ar'];
+  const pfKey = x => (x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+  function pfCompletar(){ let n = 0;
+    PF().forEach(c=>{ const k = LINKS_CONOCIDOS[pfKey(c.name)]; if(!k) return; const patch = {};
+      const viejo = v => !v || LINKS_VIEJOS.includes(v);
+      if(k.web && viejo(c.web) && c.web!==k.web) patch.web = k.web; if(k.instagram && viejo(c.instagram) && c.instagram!==k.instagram) patch.instagram = k.instagram;
+      if(Object.keys(patch).length){ Store.upsert('growth','portfolio',{ id:c.id, ...patch }); n++; } });
+    return n; }
+  function viewPortfolio(){
+    const all = PF(), list = all.filter(c=>c.visible!==false && App.matchUnit(c.units||[]));
+    const ocultos = all.filter(c=>c.visible===false).length;
+    const puedeOps = window.Ops && App.me()?.role!=='ventas';
+    return { html:`<div class="toolbar"><div class="small muted grow">Los clientes con los que trabajamos, con sus links y lo que hacemos para cada uno. Filtrá por servicio arriba (por ejemplo, solo <b>Web</b>) y copiá para mandar por WhatsApp.</div>
+        ${puedeOps?'<button class="btn g" onclick="Growth.pfSync()">⟳ Traer de Operaciones</button>':`<button class="btn g" onclick="Growth.pfLinks()">🔗 Completar links</button>`}<button class="btn g" onclick="Growth.pfEdit()">＋ Cliente</button>
+        <button class="btn p" ${list.length?'':'disabled'} onclick="Growth.pfCopyAll()">📋 Copiar ${list.length===all.length?'todos':`estos ${list.length}`}</button></div>
+      ${list.length ? `<div class="grid g2">${list.map(c=>{ const lk = pfLinks(c); return `<div class="card"><div class="card-h"><h3>${esc(c.name)}</h3>${c.rubro?`<span class="sub">${esc(c.rubro)}</span>`:''}<span class="grow"></span>
+          <button class="btn xs g" title="Copiar para WhatsApp" onclick="Growth.pfCopy('${c.id}')">📋 Copiar</button><button class="icon-btn" title="Editar" onclick="Growth.pfEdit('${c.id}')">✎</button></div>
+          <div class="row wrap" style="gap:6px;margin-bottom:10px">${App.unitTags(c.units||[])}${String(c.extra||'').split(',').map(x=>x.trim()).filter(Boolean).map(x=>`<span class="tag">${esc(x)}</span>`).join(' ')}</div>
+          ${lk.length?`<div class="list">${lk.map(([ic,u])=>`<div class="li" style="padding:6px 0"><span style="min-width:24px">${esc(ic)}</span><a class="grow small ellip" href="${esc(UI.safeUrl(fixUrl(u)))}" target="_blank">${esc(fixUrl(u).replace(/^https?:\/\/(www\.)?/,''))}</a><button class="icon-btn" title="Copiar link" onclick="UI.copy(${esc(JSON.stringify(fixUrl(u)))})">📋</button></div>`).join('')}</div>`
+            :'<div class="small faint">Sin links todavía. Tocá ✎ para cargar la web, el Instagram u otros.</div>'}</div>`; }).join('')}</div>`
+        : `<div class="empty">${all.length?'No hay clientes con ese servicio.':`Todavía no hay clientes cargados.${puedeOps?' Tocá “⟳ Traer de Operaciones” para sumar los activos.':''}`}</div>`}
+      ${ocultos?`<p class="xs faint" style="margin-top:12px">${ocultos} cliente${ocultos!==1?'s':''} oculto${ocultos!==1?'s':''} (no se copian). Editalos para volver a mostrarlos.</p>`:''}` };
+  }
+
   function viewTemplates(){
     const tpls = templates();
     return { html:`<div class="toolbar"><div class="small muted grow">Plantillas para armar mensajes en un clic. Variables: <code>{saludo}</code> <code>{nombre}</code> <code>{empresa}</code> <code>{oportunidad}</code> <code>{pieza}</code> <code>{aporte}</code> <code>{yo}</code> — se completan con los datos de cada prospecto.</div>
@@ -236,7 +291,7 @@
     const contacted = leads.filter(l=>(l.touches||0)>0 || stageIdx(l.stage)>=1);
     const rate = won.length+lost.length ? Math.round(won.length/(won.length+lost.length)*100) : null;
     const reply = contacted.length ? Math.round(leads.filter(l=>['reunion','ppt','propuesta','negociacion','ganado'].includes(l.stage)).length/contacted.length*100) : null;
-    const cycle = won.filter(l=>l.stageAt&&l.createdAt).map(l=>UI.diffDays(l.createdAt.slice(0,10), l.stageAt.slice(0,10)));
+    const cycle = won.filter(l=>l.stageAt&&l.createdAt).map(l=>UI.diffDays(UI.day(l.createdAt), UI.day(l.stageAt)));
     const avgCycle = cycle.length ? Math.round(cycle.reduce((a,b)=>a+b,0)/cycle.length) : null;
     const touches = Store.all('growth','interactions').filter(t=>t.type!=='etapa');
     const funnel = STAGES.filter(s=>OPEN.includes(s[0])||s[0]==='ganado').map(s=>({ s, n:leads.filter(l=>l.stage===s[0] || (stageIdx(l.stage)>stageIdx(s[0]) && !['perdido','ex'].includes(l.stage))).length }));
@@ -251,7 +306,7 @@
         ${funnel.map(f=>`<div style="margin-bottom:12px"><div class="row small"><span class="grow">${f.s[2]} ${f.s[1]}</span><b>${f.n}</b></div><div class="bar" style="height:12px"><div style="width:${f.n/max*100}%"></div></div></div>`).join('')}</div>
       <div class="col" style="gap:18px"><div class="card"><div class="card-h"><h3>¿De dónde vienen las mejores oportunidades?</h3></div>
         ${Object.entries(bySrc).sort((a,b)=>b[1].n-a[1].n).map(([k,v])=>`<div style="margin-bottom:10px"><div class="row small"><span class="grow b">${esc(k)}</span><span class="faint">${v.adv}/${v.n} avanzaron</span></div><div class="bar"><div style="width:${v.n?v.adv/v.n*100:0}%;background:var(--green)"></div></div></div>`).join('')||'<div class="small faint">Sin datos</div>'}</div>
-      <div class="card"><div class="card-h"><h3>Actividad comercial reciente</h3><span class="sub">${touches.filter(t=>t.at>=Game.weekStart()).length} esta semana</span></div>
+      <div class="card"><div class="card-h"><h3>Actividad comercial reciente</h3><span class="sub">${touches.filter(t=>UI.day(t.at)>=Game.weekStart()).length} esta semana</span></div>
         <div class="list">${touches.sort((a,b)=>b.at.localeCompare(a.at)).slice(0,8).map(t=>{ const l = Store.get('growth','leads',t.leadId); return `<div class="li">${UI.avatar(App.member(t.by),'sm')}<div class="grow"><div class="small b ellip">${esc(l?.company||'—')}</div><div class="xs faint ellip">${esc(label([...TOUCH,...TOUCH_ALL],t.type))} · ${esc(t.text||'')}</div></div><span class="xs faint">${UI.ago(t.at)}</span></div>`; }).join('')||'<div class="small faint">Sin actividad</div>'}</div></div></div></div>` };
   }
 
@@ -300,17 +355,17 @@
       <div class="grid g3"><div class="span2 col" style="gap:18px">
         ${l.stage==='ganado'?`<div class="alert info" style="margin:0;border-color:var(--green);background:var(--green-d)"><div class="ai">🏆</div><div class="grow"><div class="at">¡Es cliente!</div><div class="ad">Ya pasó a Operaciones: el seguimiento, tareas y calendario siguen ahí.</div></div>${l.opsClientId?`<a class="btn sm ok" href="#/ops/cliente/${l.opsClientId}">Ver en Operaciones →</a>`:`<button class="btn sm ok" onclick="Growth.toClient('${id}')">Crear en Operaciones</button>`}</div>`:''}
         ${['reunion','ppt','propuesta','negociacion'].includes(l.stage)||l.pptLink?pptCard(l):''}
-        ${l.nextFollowUp||l.nextAction?`<div class="alert ${l.nextFollowUp&&l.nextFollowUp<UI.today()?'danger':'info'}" style="margin:0"><div class="ai">📞</div><div class="grow"><div class="at">${esc(l.nextAction||'Hacer seguimiento')}</div><div class="ad">${l.nextFollowUp?UI.fdate(l.nextFollowUp,{abs:true}):'Sin fecha'}${l.touches?` · ${l.touches} toque${l.touches>1?'s':''} hechos`:''}</div></div></div>`:''}
+        ${l.nextFollowUp||l.nextAction?`<div class="alert ${l.nextFollowUp&&l.nextFollowUp<UI.today()?'danger':'info'}" style="margin:0"><div class="ai">📞</div><div class="grow"><div class="at">${esc(l.nextAction||'Hacer seguimiento')}</div><div class="ad">${l.nextFollowUp?UI.fdate(l.nextFollowUp,{abs:true}):'Sin fecha'}${l.touches?` · ${l.touches} toque${l.touches>1?'s':''} hechos`:''}</div></div>${l.nextFollowUp?`<button class="btn sm g" onclick="Growth.snooze('${id}')">⏰ Posponer / sacar</button>`:''}</div>`:''}
         <div class="card"><div class="card-h"><h3>💪 Lo que le podemos aportar</h3>${pitch?`<span class="tag t-purple">${pitch.e} ${esc(pitch.t)}</span>`:''}<span class="grow"></span><button class="btn xs g" onclick="Growth.editLead('${id}')">Editar</button></div>
           ${l.gap?`<div class="xs faint b" style="margin-bottom:4px">OPORTUNIDAD QUE VEMOS</div><div class="small" style="margin-bottom:14px">${esc(l.gap)}</div>`:''}
           ${l.pieza?`<div class="xs faint b" style="margin-bottom:4px">CON QUÉ ENTRARÍAMOS</div><div class="small" style="margin-bottom:14px">${esc(l.pieza)}</div>`:''}
           <div class="xs faint b" style="margin-bottom:4px">PUNTOS FUERTES DE ANM PARA ELLOS</div><div class="small prewrap">${esc(aporteOf(l))}</div></div>
         <div class="card"><div class="card-h"><h3>Historial de contactos</h3><span class="sub">${touches.length}</span></div>
-          ${touches.length?`<div class="tl">${touches.map(t=>`<div class="tl-i"><div class="when">${UI.fdate(t.at.slice(0,10),{abs:true})} · ${esc(label([...TOUCH,...TOUCH_ALL],t.type))} · ${esc(App.member(t.by)?.name||'')}</div><div class="small prewrap">${esc(t.text||'')}</div></div>`).join('')}</div>`:'<div class="empty small">Todavía no hubo contacto. Arrancá con “✉️ Armar y mandar mensaje”.</div>'}</div>
+          ${touches.length?`<div class="tl">${touches.map(t=>`<div class="tl-i"><div class="when">${UI.fdate(UI.day(t.at),{abs:true})} · ${esc(label([...TOUCH,...TOUCH_ALL],t.type))} · ${esc(App.member(t.by)?.name||'')}</div><div class="small prewrap">${esc(t.text||'')}</div></div>`).join('')}</div>`:'<div class="empty small">Todavía no hubo contacto. Arrancá con “✉️ Armar y mandar mensaje”.</div>'}</div>
       </div><div class="col" style="gap:18px">
         ${l.why?`<div class="card small"><div class="card-h"><h3>¿Por qué nos interesa?</h3></div><div class="muted">${esc(l.why)}</div></div>`:''}
         <div class="card small"><div class="card-h"><h3>Datos</h3></div>
-          <div class="list">${[...(l.channel?[['Canal',l.channel]]:[]),...(l.service?[['Servicio',l.service]]:[]),...(l.lastContact?[['Último contacto',UI.fdate(l.lastContact,{abs:true})]]:[]),...(l.notes?[['Notas',l.notes]]:[]),['Fuente',l.source||'—'],['Responsable',App.member(l.ownerId)?.name||'—'],['Alta',UI.fdate((l.createdAt||'').slice(0,10),{abs:true})],['En esta etapa',l.stageAt?UI.ago(l.stageAt):'—'],
+          <div class="list">${[...(l.channel?[['Canal',l.channel]]:[]),...(l.service?[['Servicio',l.service]]:[]),...(l.lastContact?[['Último contacto',UI.fdate(l.lastContact,{abs:true})]]:[]),...(l.notes?[['Notas',l.notes]]:[]),['Fuente',l.source||'—'],['Responsable',App.member(l.ownerId)?.name||'—'],['Alta',UI.fdate(UI.day(l.createdAt),{abs:true})],['En esta etapa',l.stageAt?UI.ago(l.stageAt):'—'],
             ...(l.lostReason?[['Motivo de pérdida',l.lostReason]]:[]),...(l.churnReason?[['Motivo de baja',l.churnReason]]:[])].map(([k,v])=>`<div class="li"><span class="faint grow">${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
           ${l.alt?`<div class="xs muted" style="margin-top:10px"><b>Otros contactos:</b> ${esc(l.alt)}</div>`:''}</div>
         ${l.notes?`<div class="card"><div class="card-h"><h3>Notas</h3></div><div class="small prewrap muted">${esc(l.notes)}</div></div>`:''}
@@ -320,6 +375,52 @@
 
   // ── Acciones ────────────────────────────────────────────────────────────────
   const Growth = {
+    pfLinks(){ const m = pfCompletar(); UI.toast(m ? `Links completados en ${m} cliente${m!==1?'s':''}` : 'No había links para completar','🔗'); App.render(); },
+    pfCopy(id){ const c = Store.get('growth','portfolio',id); if(c){ UI.copy(pfTexto([c])); UI.toast('Copiado: pegalo en WhatsApp','📋'); } },
+    pfCopyAll(){ const list = PF().filter(c=>c.visible!==false && App.matchUnit(c.units||[])); UI.copy(pfTexto(list, 'Algunos clientes con los que trabajamos 👇')); UI.toast(`${list.length} clientes copiados: pegalo en WhatsApp`,'📋'); },
+    pfEdit(id){
+      const c = id ? Store.get('growth','portfolio',id) : { units:[], visible:true };
+      UI.form({ title: id ? `✎ ${c.name}` : '＋ Cliente actual', values:{ ...c, oculto: c.visible===false }, fields:[
+        { k:'name', label:'Nombre', req:true, half:true }, { k:'rubro', label:'Rubro', half:true, placeholder:'Ej: piletas, gastronomía' },
+        { k:'units', label:'Qué le hacemos', type:'multi', options:App.unitOpts() },
+        { k:'extra', label:'Otros servicios (separados por coma)', placeholder:'Ej: Tienda online, Fotografía de producto' },
+        { k:'web', label:'Página web', half:true, placeholder:'mipileta.com.ar' }, { k:'instagram', label:'Instagram', half:true, placeholder:'instagram.com/mipileta o @mipileta' },
+        { k:'otros', label:'Otros links (uno por línea, con nombre si querés)', type:'textarea', rows:3, placeholder:'Landing navidad: https://…\nCaso de éxito: https://…' },
+        { k:'oculto', label:'', type:'check', text:'Ocultar (no se muestra ni se copia)' },
+      ], danger: id ? { label:'Eliminar', confirm:`¿Sacar a ${c.name} de Clientes actuales?`, fn:()=>{ Store.remove('growth','portfolio',id); App.render(); } } : null,
+      onSubmit:v=>{ const vis = !v.oculto; delete v.oculto; Store.upsert('growth','portfolio',{ ...(id?{ id }:{}), ...v, visible:vis }); App.render(); } });
+    },
+    // Suma los clientes activos de Operaciones que todavía no están (con sus servicios); no pisa lo cargado
+    pfSync(){
+      if(!window.Ops) return;
+      const norm = x => (x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+      const ya = PF(); let n = 0;
+      Ops.activeClients().filter(c=>!Ops.isOneShot(c)).forEach(c=>{
+        if(ya.some(p=>p.opsClientId===c.id || norm(p.name)===norm(c.name))) return;
+        Store.upsert('growth','portfolio',{ name:c.name, units:c.units||[], opsClientId:c.id, visible:true }); n++; });
+      const m = pfCompletar();
+      UI.toast(n||m ? `${n?`${n} cliente${n!==1?'s':''} sumado${n!==1?'s':''}`:'Clientes al día'}${m?` · links completados en ${m}`:''}. Revisá los que faltan con ✎` : 'Ya estaban todos','⭐'); App.render();
+    },
+    // Posponer o sacar un seguimiento (para no saturar, darle más tiempo, recontactar en un mes…)
+    snooze(id){
+      const l = Store.get('growth','leads',id); if(!l) return;
+      const t = UI.today(), opts = [[7,'En 1 semana'],[14,'En 2 semanas'],[30,'En 1 mes'],[60,'En 2 meses'],[90,'En 3 meses']];
+      const box = UI.modal(`<h2>⏰ Seguimiento de ${esc(l.company)}<button class="icon-btn x" data-close>✕</button></h2>
+        <div class="small muted" style="margin:-6px 0 12px">${l.nextFollowUp?`Hoy está para el <b>${UI.fdate(l.nextFollowUp,{abs:true})}</b>.`:'No tiene fecha de seguimiento.'} ¿Cuándo lo volvemos a contactar?</div>
+        <div class="fld"><label>Motivo (opcional)</label><input class="inp" id="sz-why" placeholder="Ej: no saturarlo, nos pidió más tiempo, cierran el año…"></div>
+        <div class="list">${opts.map(([d,lab])=>`<div class="li click" data-d="${d}"><span>📅</span><div class="grow b small">${lab}</div><span class="xs faint">${UI.fdate(UI.addDays(t,d),{abs:true})}</span></div>`).join('')}
+          <div class="li"><span>🗓️</span><div class="grow b small">Otra fecha</div><input type="date" class="inp sm" id="sz-date" style="width:auto" min="${t}"><button class="btn xs p" id="sz-go">Listo</button></div>
+          <div class="li click" data-d="none"><span>🚫</span><div class="grow"><div class="b small" style="color:var(--red)">Sacar el seguimiento</div><div class="xs faint">Deja de aparecer en “Tu foco de hoy” y en alertas. Podés volver a ponerle fecha cuando quieras.</div></div></div></div>`);
+      const apply = fecha => {
+        const why = box.querySelector('#sz-why').value.trim();
+        Store.upsert('growth','leads',{ id, nextFollowUp:fecha||'' });
+        Store.upsert('growth','interactions',{ leadId:id, at:new Date().toISOString(), by:App.me().id, type:'etapa',
+          text: fecha ? `⏰ Seguimiento pospuesto al ${UI.fdate(fecha,{abs:true})}${why?' · '+why:''}` : `🚫 Se sacó el seguimiento${why?' · '+why:''}` });
+        UI.close(true); UI.toast(fecha ? `Lo recontactamos el ${UI.fdate(fecha,{abs:true})}` : 'Seguimiento sacado','⏰'); App.render();
+      };
+      box.querySelectorAll('[data-d]').forEach(el=>el.onclick = ()=>apply(el.dataset.d==='none' ? '' : UI.addDays(t, +el.dataset.d)));
+      box.querySelector('#sz-go').onclick = ()=>{ const v = box.querySelector('#sz-date').value; if(!v) return UI.toast('Elegí una fecha','📅'); apply(v); };
+    },
     // ⟳ Traer del Sheet: la lista de Ventas pasa a ser igual a la hoja "Base" del Sheet comercial
     async syncSheet(){
       const id = sheetId(sheetUrl());
@@ -397,7 +498,7 @@
       if(App.isAdmin()) setTimeout(()=>UI.toast('Recordá cargar su retainer en Finanzas','💡'), 900);
       App.render();
     },
-    setQ(v){ q = v; const pos = document.activeElement?.selectionStart; App.render(); const i = $('.search input'); if(i){ i.focus(); try{ i.setSelectionRange(pos,pos); }catch(e){} } },
+    setQ(v){ q = v; qRender(); },
     setStageF(v){ stageF = v; App.render(); }, setGanasF(v){ ganasF = v; App.render(); },
     setGanas(id, n){ const l = Store.get('growth','leads',id); Store.upsert('growth','leads',{ id, ganas: l.ganas===n ? n-1 : n }); App.render(); },
 
@@ -420,7 +521,7 @@
       const ta = box.querySelector('#cm-text'), sel = box.querySelector('#cm-tpl');
       const load = ()=>{ ta.value = fill(tpls.find(t=>t.id===sel.value).text, l); };
       sel.onchange = load; load();
-      const done = channel => { Growth.recordSend(id, channel, sel.options[sel.selectedIndex].text, ta.value); UI.close(); };
+      const done = channel => { Growth.recordSend(id, channel, sel.options[sel.selectedIndex].text, ta.value); UI.close(true); };
       box.querySelector('#cm-wa').onclick = ()=>{ if(!wa) return; window.open(UI.waLink(ta.value, wa), '_blank'); done('whatsapp'); };
       box.querySelector('#cm-mail').onclick = ()=>{ if(!l.email) return; location.href = UI.mailLink(l.email, `${l.company} + ANM`, ta.value); done('email'); };
       box.querySelector('#cm-li').onclick = ()=>{ UI.copy(ta.value); window.open(UI.safeUrl(l.linkedin) || `https://www.linkedin.com/search/results/all/?keywords=${encodeURIComponent((l.contactName||'')+' '+l.company)}`, '_blank'); done('linkedin'); };
@@ -530,12 +631,11 @@
       UI.form({ title:'Importar contactos (CSV)', submit:'Importar', fields:[
         { k:'csv', label:'Pegá el CSV (primera fila = encabezados)', type:'textarea', rows:10, req:true, hint:'Columnas reconocidas: empresa, contacto, cargo, email, whatsapp, telefono, web, rubro, zona, fuente, oportunidad, notas. Separador coma o punto y coma.' },
       ], onSubmit:v=>{
-        const rows = v.csv.split(/\r?\n/).filter(Boolean); if(rows.length<2) return UI.toast('Faltan filas','⚠️');
-        const sep = rows[0].includes(';') ? ';' : ',';
-        const heads = rows[0].split(sep).map(h=>h.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''));
+        const rows = UI.parseCsv(v.csv); if(rows.length<2) return UI.toast('Faltan filas','⚠️');
+        const heads = rows[0].map(h=>h.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''));
         const map = { empresa:'company', marca:'company', company:'company', contacto:'contactName', nombre:'contactName', cargo:'role', email:'email', mail:'email', whatsapp:'whatsapp', telefono:'phone', instagram:'instagram', web:'web', rubro:'industry', zona:'city', ciudad:'city', fuente:'source', oportunidad:'gap', notas:'notes' };
         let n = 0; const have = new Set(L().map(l=>l.company.toLowerCase()));
-        rows.slice(1).forEach(r=>{ const cells = r.split(sep); const rec = { stage:'objetivo', ownerId:App.me().id, stageAt:new Date().toISOString(), ganas:3 };
+        rows.slice(1).forEach(cells=>{ const rec = { stage:'objetivo', ownerId:App.me().id, stageAt:new Date().toISOString(), ganas:3 };
           heads.forEach((h,i)=>{ if(map[h]) rec[map[h]] = (cells[i]||'').trim(); });
           if(rec.company && !have.has(rec.company.toLowerCase())){ Store.upsert('growth','leads',rec); have.add(rec.company.toLowerCase()); n++; } });
         UI.toast(`${n} contactos importados`,'⇡'); App.render();
