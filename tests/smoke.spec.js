@@ -390,3 +390,17 @@ test('Ventas: clientes actuales con links y servicios, para copiar a WhatsApp', 
   expect(t2).not.toContain('Froz');
   expect(errores).toEqual([]);
 });
+
+test('crear un cliente desde el botón Crear', async ({ page }) => {
+  const errores = []; page.on('pageerror', e => errores.push(e.message));
+  await mockSupabase(page);
+  await entrar(page);
+  await page.click('.topbar >> text=Crear');
+  await page.click('#modal >> text=Cliente nuevo');
+  await page.waitForFunction(() => document.activeElement?.id === 'f_name');
+  await page.fill('#f_name', 'Cliente Prueba');
+  await page.click('#f_units >> text=Web');
+  await page.click('#mform button[type=submit]');
+  expect(await page.evaluate(() => Store.all('ops','clients').some(c => c.name === 'Cliente Prueba'))).toBe(true);
+  expect(errores).toEqual([]);
+});
