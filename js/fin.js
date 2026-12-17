@@ -153,14 +153,14 @@
   const eqRow = (e, ym) => { const pc = esFree(e, ym) ? porCuenta(e, ym) : null, base = pc ? pc.total : sueldoAt(e, ym), o = ovGet(ym,'eq',e.id);
     return { id:e.id, nombre:e.nombre, base, monto:o.monto ?? base, incluir:!S.skips.includes(ckey('skip', e.id, ym)), free:!!pc,
       det: pc ? pc.det.map(x=>`${x.c.nombre} ${fmt(x.monto)}${x.txt!=='fijo'?` (${x.txt})`:''}`).join(' + ') || 'Sin cuentas este mes' : '' }; };
-  const fjRows = ym => S.gastos.filter(g=>gastoMensual(g) && enRango(g.desde, g.hasta, ym)).map(g=>{ const base = Math.round(gastoMensual(g)), o = ovGet(ym,'fj',g.id); return { id:g.id, concepto:g.concepto, base, monto:o.monto ?? base, incluir:!o.off }; });
+  const fjRows = ym => S.gastos.filter(g=>gastoMensual(g) && enRango(g.desde, g.hasta, ym)).map(g=>{ const base = Math.round(gastoMensual(g)), o = ovGet(ym,'fj',g.id); return { id:g.id, concepto:g.concepto, cat:g.categoria&&g.categoria!=='Otros'?g.categoria:'', base, monto:o.monto ?? base, incluir:!o.off }; });
 
   function month(ym){
     const c = S.cierres[ym] || null;
     const cli = cliCands(ym).map(x=>cliRow(x, ym)).filter(x=>x.estuvo);
     const pro = proRows(ym);
     const gastos = [...eqCands(ym).map(e=>eqRow(e, ym)).filter(x=>x.incluir).map(x=>({ grupo:'Equipo', kind:'eq', id:x.id, concepto:x.nombre + (x.free?' · freelance':''), det:x.det, monto:x.monto, pagado:!!ovGet(ym,'eq',x.id).pagado })),
-      ...fjRows(ym).filter(x=>x.incluir).map(x=>({ grupo:'Fijos', kind:'fj', id:x.id, concepto:x.concepto, monto:x.monto })),
+      ...fjRows(ym).filter(x=>x.incluir).map(x=>({ grupo:'Gastos fijos', kind:'fj', id:x.id, concepto:x.concepto + (x.cat?` · ${x.cat}`:''), monto:x.monto })),
       ...(c?.extras||[]).map((x,i)=>({ grupo:'Extras del mes', kind:'ex', id:i, concepto:x.concepto, monto:+x.monto||0 })),
       ...pro.filter(p=>p.costo).map(p=>({ grupo:'Costo de proyectos', kind:'pc', id:p.id, concepto:`${p.nombre} (${p.cliente})`, monto:p.costo })),
       ...cli.filter(x=>x.com).map(x=>({ grupo:'Comisiones', kind:'cm', id:x.id, concepto:`${x.com.para||'Comisión'} · ${comTxt(x.com)} de ${x.nombre}`, monto:comMonto(x.com, x.total) })),
@@ -390,7 +390,7 @@
           ? `<button class="tag t-green" style="border:0;cursor:pointer" title="Factura enviada el ${UI.fdate(x.fac,{abs:true})}. Tocá para desmarcar." onclick="Fin.factura('${x.kind}','${x.id}')">🧾 Factura enviada ${UI.fdate(x.fac,{abs:true})}</button>`
           : `<button class="tag" style="border:1px dashed var(--border);cursor:pointer;background:none" title="Marcar que ya se le mandó la factura" onclick="Fin.factura('${x.kind}','${x.id}')">🧾 Sin factura</button>`}</div>`;
     return `<div class="card" style="margin-bottom:20px"><div class="card-h"><h3>🧮 La cuenta del mes</h3><span class="sub">${ymLabel(M.ym)}</span><span class="grow"></span>
-        <button class="btn g sm" onclick="Fin.addFijo2()">＋ Ingreso fijo</button><button class="btn g sm" onclick="Fin.addPuntual()">＋ Proyecto / puntual</button><button class="btn ok sm" onclick="Fin.wpp()">💬 Exportar a WhatsApp</button><button class="btn g sm" onclick="Fin.editReparto()">⚙ Reparto</button></div>
+        <button class="btn g sm" onclick="Fin.addFijo2()">＋ Ingreso fijo</button><button class="btn g sm" onclick="Fin.addFijo()">＋ Gasto fijo</button><button class="btn g sm" onclick="Fin.addPuntual()">＋ Proyecto / puntual</button><button class="btn ok sm" onclick="Fin.wpp()">💬 Exportar a WhatsApp</button><button class="btn g sm" onclick="Fin.editReparto()">⚙ Reparto</button></div>
       ${S.clientes.some(esUSD)?`<div class="xs faint" style="margin:-4px 0 10px">💵 Dólar blue de ${ymLabel(M.ym)}: <b>${dolarAt(M.ym)?fmt(dolarAt(M.ym)):'sin dato'}</b> <a href="#" onclick="Fin.dolarEdit();return false">✎ cambiar</a> · <a href="#" onclick="Fin.dolarTraer();return false">⟳ actualizar</a></div>`:''}
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Concepto</th><th>¿Pagó?</th><th style="text-align:right">Si cobramos todo</th><th style="text-align:right">Con lo cobrado</th></tr></thead><tbody>
         ${sec('💰 LO QUE ENTRA DE CLIENTES')}
@@ -399,7 +399,7 @@
         ${tot2('Total ingresos', tot.debe, tot.entro, 'var(--green)')}
         ${Object.entries(groups).map(([k,v])=>`${sec((k==='Equipo'?'👥 SUELDOS':'💸 '+k.toUpperCase()))}${v.map(g=>`<tr><td>${esc(g.concepto)} <a href="#" class="xs" style="text-decoration:none" title="Editar" onclick="Fin.editGasto('${g.kind}','${g.id}');return false">✎</a> <a href="#" class="xs" style="text-decoration:none" title="Sacar / eliminar" onclick="Fin.quitar('${g.kind}','${g.id}');return false">🗑</a>${g.det?`<div class="xs faint">${esc(g.det)}</div>`:''}</td><td>${g.kind==='eq'?`<button class="tag ${g.pagado?'t-green':'t-red'}" style="border:0;cursor:pointer" title="Tocá para cambiar" onclick="Fin.pagoEq('${g.id}')">${g.pagado?'✓ Pagado':'✗ No pagado'}</button>`:''}</td>${n(g.monto,1)}${n(g.monto,1)}</tr>`).join('')}`).join('')}
         ${(()=>{ const q = quitados(M.ym).filter(x=>x.kind!=='c'); return q.length ? `<tr><td colspan="4" class="xs faint">Sacados de este mes: ${q.map(c=>`${esc(c.nombre)} <a href="#" onclick="Fin.volver('${c.kind}','${c.id}');return false">volver a sumar</a>`).join(' · ')}</td></tr>` : ''; })()}
-        <tr><td colspan="4"><button class="btn g xs" onclick="Fin.addGasto()">＋ Gasto / sueldo</button></td></tr>
+        <tr><td colspan="4"><div class="row wrap" style="gap:6px"><button class="btn g xs" onclick="Fin.addFijo()">＋ Gasto fijo (monotributo, comidas…)</button><button class="btn g xs" onclick="Fin.addEx()">＋ Gasto del mes</button><button class="btn g xs" onclick="Fin.addEq()">＋ Sueldo</button></div></td></tr>
         ${(()=>{ const f = M.gastos.filter(g=>g.kind==='eq' && !g.pagado); return f.length ? `<tr><td colspan="4" class="xs" style="color:var(--yellow)">Falta pagar sueldos: ${f.map(g=>`${esc(g.concepto)} ${fmt(g.monto)}`).join(' · ')} — total ${fmt(f.reduce((s,g)=>s+g.monto,0))}</td></tr>` : ''; })()}
         ${tot2('Total sueldos y gastos', -K.gas, -K.gas, 'var(--red)')}
         ${tot2('= Queda', A.queda, B.queda, A.queda>=0?'var(--blue-l)':'var(--red)', 1)}
@@ -695,8 +695,22 @@
     ans(k,v){ const c = draft(ciYm); c.answers[k] = k==='saldo' ? (v===''?'':+v) : v; upd(); },
     addEq(ymArg){ const ym = ymArg || cursor; UI.form({ title:`Persona del equipo · desde ${ymLabel(ym)}`, fields:[ { k:'nombre', label:'Nombre', req:true, half:true }, { k:'monto', label:'Sueldo por mes', type:'number', req:true, half:true } ],
       onSubmit:v=>{ S.empleados.push({ id:Date.now(), nombre:v.nombre, rol:'', sueldo:+v.monto||0, moneda:'ARS', estado:'activo', inicioLaboral:ym, sueldoHistory:[{ monto:+v.monto||0, desde:ym, nota:'Inicial' }], clienteIds:[] }); touch(ym); render(); } }); },
-    addFijo(ymArg){ const ym = ymArg || cursor; UI.form({ title:`Gasto fijo mensual · desde ${ymLabel(ym)}`, fields:[ { k:'concepto', label:'Concepto', req:true, half:true }, { k:'monto', label:'Monto por mes', type:'number', req:true, half:true } ],
-      onSubmit:v=>{ S.gastos.push({ id:Date.now(), concepto:v.concepto, categoria:'Otros', frecuencia:'mensual', monto:+v.monto||0, moneda:'ARS', desde:ym }); touch(ym); render(); } }); },
+    // Gastos fijos extra (monotributos, comidas, software, oficina…): se repiten todos los meses hasta que se den de baja
+    addFijo(ymArg){ const ym = ymArg || cursor;
+      const SUG = ['Monotributo Dio','Monotributo Santi','Comidas','Contador','Coworking / oficina','Internet','Software y suscripciones','Publicidad propia','Celulares'];
+      const box = UI.form({ title:`＋ Gasto fijo · desde ${ymLabel(ym)}`, submit:'Agregar', values:{ frecuencia:'mensual', categoria:'Impuestos', desde:ym }, fields:[
+        { k:'concepto', label:'Concepto', req:true, placeholder:'Ej: Monotributo Dio, Comidas, Canva…' },
+        { k:'categoria', label:'Tipo', type:'select', half:true, options:['Impuestos','Comidas','Software','Oficina','Servicios','Otros'].map(x=>[x,x]) },
+        { k:'frecuencia', label:'¿Cada cuánto?', type:'select', half:true, options:[['mensual','Todos los meses'],['anual','Una vez por año (se reparte en 12)']] },
+        { k:'monto', label:'Monto', type:'number', req:true, half:true }, { k:'desde', label:'Desde', type:'month', req:true, half:true },
+        { k:'h', type:'html', html:'<p class="xs faint">Se suma solo todos los meses hasta que lo des de baja (🗑 → “Dejar de pagarlo”). Para un gasto de un solo mes usá “＋ Gasto del mes”.</p>' },
+      ], onSubmit:v=>{ S.gastos.push({ id:Date.now(), concepto:v.concepto.trim(), categoria:v.categoria||'Otros', frecuencia:v.frecuencia||'mensual', monto:+v.monto||0, moneda:'ARS', desde:v.desde||ym });
+        touch(ym); render(); UI.toast(`${v.concepto} agregado como gasto fijo`,'💸'); } });
+      // Sugerencias para el concepto
+      const inp = box.querySelector('#f_concepto'); if(inp){ const dl = document.createElement('datalist'); dl.id = 'fj-sug'; dl.innerHTML = SUG.map(x=>`<option value="${esc(x)}">`).join(''); box.appendChild(dl); inp.setAttribute('list','fj-sug');
+        inp.addEventListener('change', ()=>{ const c = box.querySelector('#f_categoria'), t = inp.value.toLowerCase(); if(!c) return;
+          c.value = /monotrib|iibb|ingresos brutos|impuesto|afip|arca|contador/.test(t) ? 'Impuestos' : /comida|almuerzo|vianda|caf/.test(t) ? 'Comidas' : /software|canva|adobe|google|suscrip|chatgpt|claude|notion/.test(t) ? 'Software' : /oficina|cowork|alquiler/.test(t) ? 'Oficina' : c.value; }); }
+    },
     addEx(ymArg){ const ym = ymArg || cursor; UI.form({ title:`Gasto extra · solo ${ymLabel(ym)}`, fields:[ { k:'concepto', label:'¿En qué?', req:true, half:true }, { k:'monto', label:'Monto', type:'number', req:true, half:true } ],
       onSubmit:v=>{ draft(ym).extras.push({ concepto:v.concepto, monto:+v.monto||0 }); touch(ym); render(); } }); },
     addGasto(ymArg){ const ym = ymArg || cursor;

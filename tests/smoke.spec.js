@@ -423,3 +423,23 @@ test('Finanzas: ingreso fijo en dólares convertido con el dólar blue', async (
   await expect(page.locator('text=Dólar blue de').first()).toContainText('$1.250');
   expect(errores).toEqual([]);
 });
+
+test('Finanzas: gasto fijo extra (monotributo) que se repite todos los meses', async ({ page }) => {
+  const errores = []; page.on('pageerror', e => errores.push(e.message));
+  await mockSupabase(page, { seed: { main: { clientes:[], empleados:[], gastos:[], proyectos:[] } } });
+  await entrar(page);
+  await page.waitForTimeout(800);
+  await page.goto('/finanzas.html');
+  await expect(page.getByRole('heading', { name: /La cuenta del mes/ })).toBeVisible();
+  await page.click('button:has-text("＋ Gasto fijo") >> nth=0');
+  await page.fill('#f_concepto', 'Monotributo Dio');
+  await page.locator('#f_concepto').dispatchEvent('change');
+  await expect(page.locator('#f_categoria')).toHaveValue('Impuestos');
+  await page.fill('#f_monto', '45000');
+  await page.click('#mform button[type=submit]');
+  await expect(page.locator('text=Monotributo Dio · Impuestos').first()).toBeVisible();
+  // El mes siguiente también está
+  await page.click('button:has-text("›")');
+  await expect(page.locator('text=Monotributo Dio · Impuestos').first()).toBeVisible();
+  expect(errores).toEqual([]);
+});
